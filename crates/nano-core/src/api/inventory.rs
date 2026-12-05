@@ -66,7 +66,7 @@ pub fn bicycles_get(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Va
         conn,
         "SELECT s.id, s.invoice_no, s.sale_date, s.status, c.full_name AS customer_name, c.id AS customer_id
          FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN customers c ON c.id = s.customer_id
-         WHERE i.item_type = 'bicycle' AND i.item_id = ?1 AND s.status = 'completed' ORDER BY s.created_at DESC LIMIT 1",
+         WHERE i.item_type = 'bicycle' AND i.item_id = ?1 AND s.status = 'completed' AND s.deleted = 0 AND i.deleted = 0 ORDER BY s.created_at DESC LIMIT 1",
         &idv,
         None,
     )?;

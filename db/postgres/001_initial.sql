@@ -1,0 +1,1 @@
+../../crates/nano-server/migrations/001_initial.sql
