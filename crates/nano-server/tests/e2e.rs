@@ -17,6 +17,7 @@ const BOOTSTRAP: &str = "bootstrap-token-0123456789";
 
 struct Server {
     url: String,
+    db_url: String,
 }
 
 fn start_server() -> Option<Server> {
@@ -33,7 +34,7 @@ fn start_server() -> Option<Server> {
                 Some(i) => format!("{}/{}", &base[..i], db_name),
                 None => unreachable!(),
             };
-            let config = nano_server::Config { database_url: url, bind: "127.0.0.1:0".into(), bootstrap_token: Some(BOOTSTRAP.into()) };
+            let config = nano_server::Config { database_url: url.clone(), bind: "127.0.0.1:0".into(), bootstrap_token: Some(BOOTSTRAP.into()) };
             let state = nano_server::build_state(config).await.expect("state");
             {
                 let c = state.pool.get().await.unwrap();
@@ -41,11 +42,12 @@ fn start_server() -> Option<Server> {
             }
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            tx.send(format!("http://{addr}")).unwrap();
+            tx.send((format!("http://{addr}"), url)).unwrap();
             axum::serve(listener, nano_server::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
         });
     });
-    Some(Server { url: rx.recv().unwrap() })
+    let (url, db_url) = rx.recv().unwrap();
+    Some(Server { url, db_url })
 }
 
 fn desktop() -> Api {
@@ -242,4 +244,87 @@ fn server_enforces_validation_permissions_and_revocation() {
     let err = b.call(Some(&tb), "sync.run", json!({})).unwrap_err();
     assert_eq!(err.code, "DEVICE_UNAUTHORIZED");
     assert!(call(&b, &tb, "sync.status", json!({}))["pending_groups"].as_i64().unwrap() >= 1);
+}
+
+/// Run SQL directly against the server database (simulates operator actions).
+fn server_sql(server: &Server, sql: &str) -> i64 {
+    let db_url = server.db_url.clone();
+    let sql = sql.to_string();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async move {
+            let (client, conn) = tokio_postgres::connect(&db_url, tokio_postgres::NoTls).await.unwrap();
+            tokio::spawn(conn);
+            client.batch_execute(&sql).await.unwrap();
+            client.query_one("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM nano_change_seq", &[]).await.unwrap().get::<_, i64>(0)
+        })
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn server_restored_from_older_backup_is_detected_and_refilled() {
+    let server = require_server!();
+    let (a, ta, b, tb) = two_computers(&server);
+    // The "backup" is taken here.
+    let backup_seq = server_sql(&server, "SELECT 1");
+
+    // Work done after the backup, synchronized to both computers.
+    let battery = call(&a, &ta, "batteries.save", json!({ "row": { "brand": "Volta", "serial": "BT-R1", "chemistry": "lithium_ion",
+        "voltage": 48.0, "capacity_ah": 20.0, "sale_price": 20000, "warranty_months": 6, "status": "in_stock" } }));
+    let bike = call(&a, &ta, "bicycles.save", json!({ "row": { "brand": "NANO", "model": "E1", "frame_serial": "RST-1",
+        "sale_price": 50000, "warranty_months": 12, "status": "in_stock", "battery_id": battery["id"] } }));
+    let cust = call(&a, &ta, "customers.save", json!({ "row": { "full_name": "کریم", "phone": "0700333444" } }));
+    call(&a, &ta, "sync.run", json!({}));
+    call(&b, &tb, "sync.run", json!({}));
+    assert_eq!(call(&b, &tb, "customers.list", json!({}))["total"], json!(2));
+
+    // Restore the old backup: everything after `backup_seq` disappears from the server.
+    let tables = ["audit_logs", "service_orders", "warranties", "payments", "sale_items", "sales", "stock_movements",
+        "products", "batteries", "bicycles", "customers", "settings", "users"];
+    let mut sql = String::from("BEGIN; SET CONSTRAINTS ALL DEFERRED;");
+    for t in tables {
+        sql.push_str(&format!("DELETE FROM {t} WHERE server_seq > {backup_seq};"));
+    }
+    sql.push_str(&format!("COMMIT; SELECT setval('nano_change_seq', {backup_seq});"));
+    // What `nano-server mark-restored` does.
+    sql.push_str("UPDATE nano_meta SET value = gen_random_uuid()::text WHERE key = 'epoch';");
+    assert_eq!(server_sql(&server, &sql), backup_seq);
+
+    // Normal synchronization refuses to continue and says what to do.
+    let err = a.call(Some(&ta), "sync.run", json!({})).unwrap_err();
+    assert_eq!(err.code, "SERVER_RESTORED", "{err:?}");
+    assert_eq!(call(&a, &ta, "sync.status", json!({}))["last_error_code"], json!("SERVER_RESTORED"));
+    // Local data is untouched.
+    assert!(a.call(Some(&ta), "customers.get", json!({ "id": cust["id"] })).is_ok());
+
+    // Computer A sends back what the server lost (bicycle and battery reference each other).
+    let r = call(&a, &ta, "sync.recover_server_restore", json!({}));
+    assert!(r["queued"].as_i64().unwrap() >= 3, "{r}");
+    let st = call(&a, &ta, "sync.status", json!({}));
+    assert_eq!(st["pending_groups"], json!(0), "{st}");
+    assert_eq!(st["conflicts"], json!(0), "{st} {}", call(&a, &ta, "sync.conflicts", json!({})));
+    assert!(st["last_error_code"].is_null(), "{st}");
+
+    // Computer B also detects the restore; its copies match the server again.
+    let err = b.call(Some(&tb), "sync.run", json!({})).unwrap_err();
+    assert_eq!(err.code, "SERVER_RESTORED");
+    call(&b, &tb, "sync.recover_server_restore", json!({}));
+    let st = call(&b, &tb, "sync.status", json!({}));
+    assert_eq!(st["pending_groups"], json!(0), "{st}");
+    assert_eq!(st["conflicts"], json!(0), "{st}");
+
+    // Normal work continues in both directions.
+    call(&b, &tb, "customers.save", json!({ "row": { "full_name": "نادر", "phone": "0700555666" } }));
+    call(&b, &tb, "sync.run", json!({}));
+    call(&a, &ta, "sync.run", json!({}));
+    assert_eq!(call(&a, &ta, "customers.list", json!({}))["total"], json!(3));
+    let bike_a = call(&a, &ta, "bicycles.get", json!({ "id": bike["id"] }));
+    assert_eq!(bike_a["bicycle"]["battery_id"], battery["id"], "{bike_a}");
+    // A further edit on A reaches B (versions agree after recovery).
+    call(&a, &ta, "customers.save", json!({ "row": { "id": cust["id"], "full_name": "کریم احمدی", "phone": "0700333444" } }));
+    call(&a, &ta, "sync.run", json!({}));
+    call(&b, &tb, "sync.run", json!({}));
+    assert_eq!(call(&b, &tb, "customers.get", json!({ "id": cust["id"] }))["customer"]["full_name"], json!("کریم احمدی"));
 }

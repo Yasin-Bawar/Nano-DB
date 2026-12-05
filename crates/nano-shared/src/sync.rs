@@ -78,6 +78,16 @@ pub struct PullResponse {
     pub changes: Vec<ServerRow>,
     pub next_cursor: i64,
     pub has_more: bool,
+    /// Highest change number the server has issued. A computer whose cursor
+    /// is beyond it knows the server database was restored from an older
+    /// backup and must re-upload what the server lost.
+    #[serde(default)]
+    pub latest_seq: Option<i64>,
+    /// Changes whenever the server database is restored from a backup
+    /// (`nano-server mark-restored`). A computer that saw another value
+    /// stops synchronizing until an administrator runs the recovery.
+    #[serde(default)]
+    pub epoch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -182,7 +182,12 @@ async fn pull(State(s): State<SharedState>, headers: HeaderMap, Query(q): Query<
     let has_more = all.len() as i64 > limit;
     all.truncate(limit as usize);
     let next_cursor = all.last().map(|r| r.server_seq).unwrap_or(q.cursor);
-    Ok(Json(PullResponse { changes: all, next_cursor, has_more }))
+    let latest: i64 = client
+        .query_one("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM nano_change_seq", &[])
+        .await?
+        .get(0);
+    let epoch: Option<String> = client.query_opt("SELECT value FROM nano_meta WHERE key = 'epoch'", &[]).await?.map(|r| r.get(0));
+    Ok(Json(PullResponse { changes: all, next_cursor, has_more, latest_seq: Some(latest), epoch }))
 }
 
 async fn require_admin(s: &SharedState, headers: &HeaderMap) -> AppResult<Uuid> {

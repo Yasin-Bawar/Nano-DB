@@ -69,7 +69,7 @@ impl Transport for FakeTransport {
     fn pull(&self, cursor: i64, _limit: u32) -> ApiResult<PullResponse> {
         let rows: Vec<ServerRow> = self.0.pull_rows.lock().unwrap().iter().filter(|r| r.server_seq > cursor).cloned().collect();
         let next = rows.iter().map(|r| r.server_seq).max().unwrap_or(cursor);
-        Ok(PullResponse { changes: rows, next_cursor: next, has_more: false })
+        Ok(PullResponse { changes: rows, next_cursor: next, has_more: false, latest_seq: None, epoch: None })
     }
 }
 

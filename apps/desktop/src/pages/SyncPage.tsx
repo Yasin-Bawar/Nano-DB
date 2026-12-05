@@ -169,6 +169,21 @@ export default function SyncPage() {
     }
   };
 
+  const [recoverAsk, setRecoverAsk] = useState(false);
+  const recover = async () => {
+    setRunning(true);
+    try {
+      const r = await rpc<any>("sync.recover_server_restore");
+      toast.success(`${formatNumber(r.queued)} رکورد دوباره به سرور ارسال شد`);
+    } catch (e: any) {
+      toast.error(e.message);
+    } finally {
+      setRunning(false);
+      setRecoverAsk(false);
+      reloadAll();
+    }
+  };
+
   const s = status.data;
   const open = (conflicts.data ?? []).filter((c) => !c.resolved_at);
   const resolved = (conflicts.data ?? []).filter((c) => c.resolved_at);
@@ -194,6 +209,9 @@ export default function SyncPage() {
             <InfoRow label="آخرین همگام‌سازی موفق">{relativeTime(s.last_sync_at)}</InfoRow>
             {s.last_attempt_at && <InfoRow label="آخرین تلاش">{relativeTime(s.last_attempt_at)}</InfoRow>}
             {s.last_error && <p className="mt-2 rounded bg-red-50 p-2 text-xs text-red-700">{s.last_error}</p>}
+            {s.last_error_code === "SERVER_RESTORED" && can("sync.manage") && can("settings.manage") && (
+              <Button className="mt-2" variant="danger" loading={running} onClick={() => setRecoverAsk(true)}>ارسال دوباره اطلاعات به سرور</Button>
+            )}
           </Card>
           <Card title="صف ارسال">
             <div className="text-3xl font-bold text-slate-800">{formatNumber(s.pending_rows)}</div>
@@ -207,6 +225,9 @@ export default function SyncPage() {
         کمپیوترهای دیگر تغییرات این کمپیوتر را فقط پس از همگام‌سازی هر دو طرف می‌بینند؛ در حالت آفلاین به‌روزرسانی لحظه‌ای وجود ندارد.
         همگام‌سازی خودکار هر یک دقیقه انجام می‌شود.
       </div>
+      <ConfirmDialog open={recoverAsk} title="ارسال دوباره اطلاعات به سرور"
+        message="پایگاه داده سرور از یک نسخه پشتیبان قدیمی‌تر بازگردانی شده است. اطلاعاتی که در این کمپیوتر هست و در سرور نیست دوباره ارسال می‌شود. هیچ اطلاعاتی از این کمپیوتر حذف نمی‌شود. این کار را در هر کمپیوتر فروشگاه یک بار انجام دهید."
+        confirmLabel="ارسال دوباره" onConfirm={recover} onClose={() => setRecoverAsk(false)} />
       {s && !s.device.registered && can("settings.manage") && <div className="mt-4"><RegisterDevice onDone={reloadAll} /></div>}
       {manage && (
         <div className="mt-6">

@@ -140,3 +140,31 @@ fn pull_applies_remote_rows() {
     assert_eq!(got["customer"]["full_name"], json!("از کمپیوتر دیگر"));
     assert_eq!(got["customer"]["sync_state"], json!("synced"));
 }
+
+#[test]
+fn groups_sharing_a_row_are_pushed_together() {
+    let app = TestApp::new();
+    register(&app);
+    // Offline: a battery is received, then fitted to a new bicycle. The
+    // battery's first group is sent with its current row, which points at
+    // the bicycle, so both operations must reach the server as one group.
+    *app.server.offline.lock().unwrap() = true;
+    let battery = app.battery("BT-M1", 20000);
+    let bike = app.call("bicycles.save", json!({ "row": {
+        "brand": "NANO", "model": "E1", "frame_serial": "FR-M1", "sale_price": 50000,
+        "warranty_months": 12, "status": "in_stock", "battery_id": battery } }))["id"].as_str().unwrap().to_string();
+    let unrelated = app.customer("مستقل");
+    *app.server.offline.lock().unwrap() = false;
+    app.server.pushes.lock().unwrap().clear();
+    app.call("sync.run", json!({}));
+    let pushes = app.server.pushes.lock().unwrap();
+    let groups: Vec<_> = pushes.iter().flat_map(|p| p.groups.iter()).collect();
+    let with = |id: &str| groups.iter().filter(|g| g.changes.iter().any(|c| c.id == id)).count();
+    assert_eq!(with(&battery), 1, "battery is sent once");
+    let g = groups.iter().find(|g| g.changes.iter().any(|c| c.id == battery)).unwrap();
+    assert!(g.changes.iter().any(|c| c.id == bike), "bicycle travels with its battery");
+    assert!(!g.changes.iter().any(|c| c.id == unrelated), "unrelated work stays separate");
+    drop(pushes);
+    let st = app.call("sync.status", json!({}));
+    assert_eq!(st["pending_groups"], json!(0), "{st}");
+}

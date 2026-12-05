@@ -6,6 +6,7 @@
 //! nano-server check                 verify the schema matches this version
 //! nano-server devices               list registered computers
 //! nano-server revoke-device <id>    block a lost or stolen computer
+//! nano-server mark-restored         run once after restoring the database from a backup
 //! nano-server gen-token             print a random bootstrap token
 //! ```
 
@@ -57,6 +58,17 @@ async fn main() {
                 let revoked: String = r.get(5);
                 println!("{}\t{}\t{}\tregistered {}\tlast seen {}{}", r.get::<_, String>(0), r.get::<_, String>(1), r.get::<_, String>(2), r.get::<_, String>(3), r.get::<_, String>(4), if revoked.is_empty() { String::new() } else { format!("\tREVOKED {revoked}") });
             }
+        }
+        "mark-restored" => {
+            let client = state.pool.get().await.expect("database connection");
+            let epoch: String = client
+                .query_one("UPDATE nano_meta SET value = gen_random_uuid()::text WHERE key = 'epoch' RETURNING value", &[])
+                .await
+                .expect("update epoch")
+                .get(0);
+            println!("database marked as restored (epoch {epoch}).");
+            println!("Each store computer will stop synchronizing until an administrator runs");
+            println!("\"ارسال دوباره اطلاعات به سرور\" on its synchronization page.");
         }
         "revoke-device" => {
             let id: uuid::Uuid = args.get(1).and_then(|s| s.parse().ok()).unwrap_or_else(|| {

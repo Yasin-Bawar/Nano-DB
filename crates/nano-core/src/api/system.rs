@@ -248,6 +248,31 @@ pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
     Ok(json!({ "report": report }))
 }
 
+/// After the server database was restored from an older backup: upload again
+/// everything the server lost, then synchronize normally.
+pub fn recover_server_restore(api: &Api, ctx: &Ctx) -> ApiResult<Value> {
+    ctx.require(Permission::SyncManage)?;
+    ctx.require(Permission::SettingsManage)?;
+    let (url, token) = {
+        let _guard = api.sync_lock.lock().unwrap();
+        let conn = api.conn.lock().unwrap();
+        let url: Option<String> = conn.query_row("SELECT server_url FROM device WHERE registered = 1", [], |r| r.get(0)).optional()?.flatten();
+        (url.ok_or_else(|| ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"))?, api.secrets.get(DEVICE_TOKEN)?)
+    };
+    let token = token.ok_or_else(|| ApiError::new("DEVICE_UNAUTHORIZED", "کلید دستگاه پیدا نشد. لطفاً دستگاه را دوباره ثبت کنید."))?;
+    let queued = {
+        let _guard = api.sync_lock.lock().unwrap();
+        let transport = (api.transport)(&url, Some(token))?;
+        sync::recover_after_server_restore(&api.conn, transport.as_ref())?
+    };
+    {
+        let conn = api.conn.lock().unwrap();
+        crate::writer::audit_standalone(&conn, ctx, "sync.server_restore_recovered", json!({ "queued": queued }))?;
+    }
+    let report = sync_now(api, Some(ctx))?;
+    Ok(json!({ "queued": queued, "sync": report }))
+}
+
 pub fn sync_status(api: &Api, conn: &Connection) -> ApiResult<Value> {
     let st = api.status.lock().unwrap().clone();
     Ok(json!({

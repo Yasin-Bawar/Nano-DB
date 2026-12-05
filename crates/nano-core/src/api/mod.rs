@@ -195,6 +195,10 @@ impl Api {
                 let ctx = { let c = self.conn.lock().unwrap(); self.context(&c, token, true)? };
                 return system::sync_now(self, Some(&ctx));
             }
+            "sync.recover_server_restore" => {
+                let ctx = { let c = self.conn.lock().unwrap(); self.context(&c, token, true)? };
+                return system::recover_server_restore(self, &ctx);
+            }
             "backup.restore" => {
                 let ctx = { let c = self.conn.lock().unwrap(); self.context(&c, token, true)? };
                 return crate::backup::restore(self, &ctx, params);
