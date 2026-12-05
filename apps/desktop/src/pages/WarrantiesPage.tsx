@@ -44,7 +44,7 @@ function WarrantyLookup() {
             {ok ? <ShieldCheck className="size-10 text-emerald-600" /> : <ShieldX className="size-10 text-red-500" />}
             <div className="flex-1">
               <div className="text-lg font-bold">{ok ? "گرانتی معتبر است" : WARRANTY_STATUS[w.status]?.label}</div>
-              <div className="text-sm">{w.description} — <span className="ltr">{w.serial}</span></div>
+              <div className="latin-digits text-sm">{w.description} — <span className="ltr">{w.serial}</span></div>
               <div className="text-sm text-slate-600">{w.customer_name} — <span className="ltr">{w.customer_phone}</span></div>
             </div>
             <div className="text-end text-sm">

@@ -6,6 +6,9 @@ export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
 }
 
+/** Full width unless the caller sets its own width class. */
+const width = (className?: string) => (/(^|\s)!?(w|min-w|flex)-/.test(className ?? "") ? "" : "w-full");
+
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 
 const VARIANTS: Record<Variant, string> = {
@@ -39,11 +42,11 @@ export const Button = forwardRef<
 });
 
 const inputBase =
-  "w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-50 disabled:text-slate-500";
+  "rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-50 disabled:text-slate-500";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }>(
   function Input({ className, invalid, ...rest }, ref) {
-    return <input ref={ref} className={cx(inputBase, "h-10", invalid && "border-red-400", className)} {...rest} />;
+    return <input ref={ref} className={cx(inputBase, width(className), "h-10", invalid && "border-red-400", className)} {...rest} />;
   },
 );
 
@@ -51,7 +54,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   { className, ...rest },
   ref,
 ) {
-  return <textarea ref={ref} className={cx(inputBase, "py-2 min-h-20", className)} {...rest} />;
+  return <textarea ref={ref} className={cx(inputBase, width(className), "py-2 min-h-20", className)} {...rest} />;
 });
 
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(
@@ -59,7 +62,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
   ref,
 ) {
   return (
-    <select ref={ref} className={cx(inputBase, "h-10", className)} {...rest}>
+    <select ref={ref} className={cx(inputBase, width(className), "h-10", className)} {...rest}>
       {children}
     </select>
   );

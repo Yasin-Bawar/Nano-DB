@@ -12,8 +12,8 @@ export function HBarList({ rows, money = true }: { rows: { label: string; value:
       {rows.map((r) => (
         <li key={r.label} className="text-sm">
           <div className="mb-1 flex justify-between gap-3">
-            <span className="truncate text-slate-700">{r.label}</span>
-            <span className="shrink-0 font-semibold text-slate-800">{money ? formatMoney(r.value) : formatNumber(r.value)}{r.sub && <span className="ms-2 text-xs font-normal text-slate-500">{r.sub}</span>}</span>
+            <span className="latin-digits truncate text-slate-700">{r.label}</span>
+            <span className="flex shrink-0 items-baseline gap-2 font-semibold text-slate-800"><span>{money ? formatMoney(r.value) : formatNumber(r.value)}</span>{r.sub && <span className="text-xs font-normal text-slate-500">{r.sub}</span>}</span>
           </div>
           <div className="h-2 rounded-full bg-slate-100">
             <div className="h-2 rounded-full bg-[#059669]" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />

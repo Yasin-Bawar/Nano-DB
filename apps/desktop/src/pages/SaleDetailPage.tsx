@@ -86,7 +86,7 @@ export default function SaleDetailPage() {
       <div className="mt-4 space-y-4">
         <Card title="اقلام فاکتور" padded={false}>
           <DataTable rows={items} columns={[
-            { key: "description", header: "شرح", render: (r) => <span className="font-medium">{r.description}</span> },
+            { key: "description", header: "شرح", render: (r) => <span className="latin-digits font-medium">{r.description}</span> },
             { key: "item_type", header: "نوع", render: (r) => ITEM_TYPES[r.item_type] },
             { key: "serial", header: "سریال", render: (r) => <span className="ltr text-xs">{r.serial ?? "—"}</span> },
             { key: "quantity", header: "تعداد", align: "end", render: (r) => formatNumber(r.quantity) },

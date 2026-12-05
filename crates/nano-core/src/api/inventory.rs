@@ -380,7 +380,7 @@ pub fn search_sellable(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult
     )?;
     out.extend(db::query_json(
         conn,
-        "SELECT 'battery' AS item_type, id AS item_id, brand || coalesce(' ' || model, '') || ' ' || coalesce(voltage, '') || 'V ' || coalesce(capacity_ah, '') || 'Ah' AS title,
+        "SELECT 'battery' AS item_type, id AS item_id, brand || coalesce(' ' || model, '') || ' ' || coalesce(printf('%g', voltage), '') || 'V ' || coalesce(printf('%g', capacity_ah), '') || 'Ah' AS title,
                 serial, sale_price AS price, 1 AS stock, warranty_months
          FROM batteries WHERE deleted = 0 AND status = 'in_stock'
            AND (brand LIKE ?1 ESCAPE '\\' OR coalesce(model,'') LIKE ?1 ESCAPE '\\' OR serial LIKE ?1 ESCAPE '\\')

@@ -69,7 +69,7 @@ function SalesReport({ range, printing }: { range: Range; printing: boolean }) {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="بر اساس نوع جنس"><HBarList rows={data.by_type.map((r: any) => ({ label: ITEM_TYPES[r.item_type] ?? r.item_type, value: r.total, sub: `${formatNumber(r.quantity)} عدد` }))} /></Card>
         <Card title="بر اساس فروشنده"><HBarList rows={data.by_seller.map((r: any) => ({ label: r.seller, value: r.total, sub: `${formatNumber(r.count)} فاکتور` }))} /></Card>
-        <Card title="پرفروش‌ترین مدل‌های بایسکل"><HBarList money={false} rows={data.top_models.map((r: any) => ({ label: r.model, value: r.count, sub: formatMoney(r.total) }))} /></Card>
+        <Card title="پرفروش‌ترین مدل‌های بایسکل"><HBarList rows={data.top_models.map((r: any) => ({ label: r.model, value: r.total, sub: `${formatNumber(r.count)} عدد` }))} /></Card>
       </div>
       {printing && (
         <TablePrint title="گزارش فروش" subtitle={`${formatDate(data.from)} تا ${formatDate(data.to)}`}
@@ -139,7 +139,7 @@ function InventoryReport({ printing }: { printing: boolean }) {
         <Card title="بتری‌ها بر اساس وضعیت">
           <ul className="space-y-2 text-sm">{data.batteries_by_status.map((r: any) => <li key={r.status} className="flex justify-between"><StatusBadge map={BATTERY_STATUS} value={r.status} /><b>{formatNumber(r.count)}</b></li>)}</ul>
         </Card>
-        <Card title="بایسکل‌های موجود بر اساس مدل"><HBarList money={false} rows={data.bicycles_by_model.map((r: any) => ({ label: r.model, value: r.count, sub: formatMoney(r.sale_value) }))} /></Card>
+        <Card title="بایسکل‌های موجود بر اساس مدل"><HBarList money={false} rows={data.bicycles_by_model.map((r: any) => ({ label: r.model, value: r.count, sub: "عدد" }))} /></Card>
       </div>
       <Card title="پرزه‌جات و لوازم" padded={false}>
         <DataTable rows={data.products} rowClassName={(r) => (r.stock <= (r.min_stock ?? 0) ? "bg-red-50/50" : undefined)} columns={[
@@ -216,7 +216,7 @@ function ServiceReport({ range }: { range: Range }) {
         <Card title="بر اساس وضعیت">
           <ul className="space-y-2 text-sm">{data.by_status.map((r: any) => <li key={r.status} className="flex justify-between"><StatusBadge map={SERVICE_STATUS} value={r.status} /><b>{formatNumber(r.count)}</b></li>)}</ul>
         </Card>
-        <Card title="بر اساس تخنیکار"><HBarList money={false} rows={data.by_technician.map((r: any) => ({ label: r.technician, value: r.count, sub: formatMoney(r.total) }))} /></Card>
+        <Card title="بر اساس تخنیکار"><HBarList money={false} rows={data.by_technician.map((r: any) => ({ label: r.technician, value: r.count, sub: "سفارش" }))} /></Card>
       </div>
     </div>
   );

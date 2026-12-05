@@ -37,6 +37,8 @@ select,
 
 /* Latin data (serial numbers, codes) is always shown left-to-right. */
 .ltr {
+  /* Serial numbers, invoice numbers and phones keep Latin digits. */
+  font-feature-settings: normal;
   direction: ltr;
   unicode-bidi: isolate;
 }
@@ -82,4 +84,9 @@ select,
   .print-page {
     break-after: page;
   }
+}
+
+/* Mixed text that contains serial numbers (item descriptions). */
+.latin-digits {
+  font-feature-settings: normal;
 }

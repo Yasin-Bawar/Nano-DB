@@ -99,6 +99,15 @@ pub struct ItemInput {
     pub discount: i64,
 }
 
+/// 48.0 -> "48", 12.5 -> "12.5", null -> "".
+fn num(v: &Value) -> String {
+    match v.as_f64() {
+        Some(f) if f.fract() == 0.0 => format!("{}", f as i64),
+        Some(f) => format!("{f}"),
+        None => String::new(),
+    }
+}
+
 fn one() -> i64 {
     1
 }
@@ -195,7 +204,7 @@ pub fn create(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
                     return Err(ApiError::business(format!("بتری {} قابل فروش نیست", b["serial"].as_str().unwrap_or(""))));
                 }
                 let serial = b["serial"].as_str().unwrap_or_default().to_string();
-                let desc = format!("بتری {} {}V {}Ah - سریال {}", b["brand"].as_str().unwrap_or(""), b["voltage"], b["capacity_ah"], serial)
+                let desc = format!("بتری {} {}V {}Ah - سریال {}", b["brand"].as_str().unwrap_or(""), num(&b["voltage"]), num(&b["capacity_ah"]), serial)
                     .replace("null", "-");
                 warrantable.push(Warrantable { item_type: "battery", item_id: id, serial, description: desc.clone(), months: b["warranty_months"].as_i64().unwrap_or(0) });
                 (b["sale_price"].as_i64().unwrap_or(0), desc)

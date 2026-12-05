@@ -121,17 +121,17 @@ export function DateInput({ value, onChange, allowEmpty, disabled }: { value: st
   const days = jalaliMonthLength(y, m);
   return (
     <div className="flex gap-1.5" aria-label="تاریخ">
-      <Select aria-label="روز" disabled={disabled} value={d} onChange={(e) => emit(y, m, Number(e.target.value))} className="w-20">
+      <Select aria-label="روز" disabled={disabled} value={d} onChange={(e) => emit(y, m, Number(e.target.value))} className="shrink-0 px-2" style={{ width: 64 }}>
         {Array.from({ length: days }, (_, i) => i + 1).map((n) => (
           <option key={n} value={n}>{faDigits(n)}</option>
         ))}
       </Select>
-      <Select aria-label="ماه" disabled={disabled} value={m} onChange={(e) => emit(y, Number(e.target.value), d)} className="flex-1">
+      <Select aria-label="ماه" disabled={disabled} value={m} onChange={(e) => emit(y, Number(e.target.value), d)} className="min-w-0 flex-1 px-2" style={{ minWidth: 84 }}>
         {DARI_MONTHS.map((name, i) => (
           <option key={name} value={i + 1}>{name}</option>
         ))}
       </Select>
-      <Select aria-label="سال" disabled={disabled} value={y} onChange={(e) => emit(Number(e.target.value), m, d)} className="w-24">
+      <Select aria-label="سال" disabled={disabled} value={y} onChange={(e) => emit(Number(e.target.value), m, d)} className="shrink-0 px-2" style={{ width: 80 }}>
         {Array.from({ length: 16 }, (_, i) => now.jy - 10 + i).map((n) => (
           <option key={n} value={n}>{faDigits(n)}</option>
         ))}
@@ -170,9 +170,9 @@ export function CustomerPicker({ value, onChange, autoFocus }: { value: Customer
   if (value) {
     return (
       <div className="flex h-10 items-center justify-between rounded-lg border border-brand-300 bg-brand-50 px-3 text-sm">
-        <span>
+        <span className="flex items-center gap-3">
           <span className="font-semibold">{value.full_name}</span>
-          <span className="ms-2 text-slate-500 ltr">{value.phone}</span>
+          <span className="text-slate-500 ltr">{value.phone}</span>
         </span>
         <button type="button" onClick={() => onChange(null)} className="text-slate-400 hover:text-red-500" aria-label="تغییر مشتری">
           <X className="size-4" />

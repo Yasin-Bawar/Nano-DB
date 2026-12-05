@@ -7,7 +7,13 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true, host: "127.0.0.1" },
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: "127.0.0.1",
+    // `npm run dev:browser` only: forward core calls to the dev bridge.
+    proxy: { "/rpc": "http://127.0.0.1:1421" },
+  },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {
     // WebView2 on Windows 10/11 is evergreen Chromium.

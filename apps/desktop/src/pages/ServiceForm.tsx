@@ -90,7 +90,7 @@ export function ServiceForm({ order, customer: initialCustomer, warrantyId, onSa
       {locked && <div className="rounded-lg bg-slate-100 p-2 text-sm text-slate-600">این سفارش بسته شده و فقط مدیر می‌تواند آن را ویرایش کند.</div>}
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="مشتری" required error={fe("customer_id")}>
-          {order ? <div className="flex h-10 items-center rounded-lg bg-slate-50 px-3 text-sm">{customer?.full_name} <span className="ms-2 ltr text-slate-500">{customer?.phone}</span></div>
+          {order ? <div className="flex h-10 items-center gap-3 rounded-lg bg-slate-50 px-3 text-sm">{customer?.full_name} <span className="ltr text-slate-500">{customer?.phone}</span></div>
             : <CustomerPicker value={customer} onChange={(c) => { setCustomer(c); pickItem(undefined); }} autoFocus={!initialCustomer} />}
         </Field>
         <Field label="جنس" hint={customer && items.length === 0 ? "این مشتری از این فروشگاه بایسکل یا بتری نخریده است" : undefined}>

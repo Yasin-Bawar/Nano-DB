@@ -25,7 +25,7 @@ export function InvoicePrint({ data }: { data: any }) {
             {items.map((it: any, i: number) => (
               <tr key={it.id}>
                 <td className="border border-gray-400 px-2 py-1">{formatNumber(i + 1)}</td>
-                <td className="border border-gray-400 px-2 py-1">{it.description}{it.battery_serial ? ` (بتری: ${it.battery_serial})` : ""}</td>
+                <td className="latin-digits border border-gray-400 px-2 py-1">{it.description}{it.battery_serial ? ` (بتری: ${it.battery_serial})` : ""}</td>
                 <td className="border border-gray-400 px-2 py-1">{ITEM_TYPES[it.item_type]}</td>
                 <td className="border border-gray-400 px-2 py-1 ltr text-right">{it.serial ?? ""}</td>
                 <td className="border border-gray-400 px-2 py-1">{formatNumber(it.quantity)}</td>

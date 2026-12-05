@@ -34,20 +34,36 @@ function ItemSearch({ onPick, inputRef }: { onPick: (r: any) => void; inputRef: 
   const [hi, setHi] = useState(0);
   const [open, setOpen] = useState(false);
   const dq = useDebounced(q, 200);
+  const rowsFor = useRef("");
   useEffect(() => {
     if (!open) return;
-    rpc<any[]>("items.search_sellable", { q: dq }).then((r) => { setRows(r); setHi(0); }).catch(() => setRows([]));
+    rpc<any[]>("items.search_sellable", { q: dq }).then((r) => { rowsFor.current = dq; setRows(r); setHi(0); }).catch(() => setRows([]));
   }, [dq, open]);
-  const pick = (r: any) => { onPick(r); setQ(""); setHi(0); };
+  const pick = (r: any) => { onPick(r); setQ(""); setHi(0); setOpen(false); };
+  /** Enter: barcode scanners type faster than the search debounce, so search
+   *  the exact text now and prefer an exact serial / code match. */
+  const enter = async () => {
+    const text = q.trim();
+    if (!text) return;
+    let list = rows;
+    if (rowsFor.current !== q) {
+      list = await rpc<any[]>("items.search_sellable", { q: text }).catch(() => []);
+      rowsFor.current = q;
+      setRows(list);
+    }
+    const exact = list.find((r) => (r.serial ?? "").toLowerCase() === text.toLowerCase());
+    const chosen = exact ?? (rowsFor.current === q && open ? list[hi] : list[0]);
+    if (chosen) pick(chosen);
+  };
   return (
     <div className="relative">
       <Input ref={inputRef} value={q} placeholder="جستجوی جنس: سریال شاسی، سریال بتری، نام یا کد پرزه... (F6)"
-        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
-        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+        onFocus={() => q && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => { setQ(e.target.value); setOpen(e.target.value.length > 0); }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(rows.length - 1, h + 1)); }
+          if (e.key === "ArrowDown") { e.preventDefault(); if (!open) setOpen(true); else setHi((h) => Math.min(rows.length - 1, h + 1)); }
           if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
-          if (e.key === "Enter" && rows[hi]) { e.preventDefault(); pick(rows[hi]); }
+          if (e.key === "Enter") { e.preventDefault(); enter(); }
           if (e.key === "Escape") setOpen(false);
         }} />
       {open && rows.length > 0 && (
@@ -59,7 +75,7 @@ function ItemSearch({ onPick, inputRef }: { onPick: (r: any) => void; inputRef: 
                 className={cx("flex cursor-pointer items-center gap-3 px-3 py-2 text-sm", i === hi && "bg-brand-50")}>
                 <Icon className="size-4 shrink-0 text-slate-400" />
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium">{r.title}</div>
+                  <div className="latin-digits font-medium">{r.title}</div>
                   <div className="text-xs text-slate-500">
                     {ITEM_TYPES[r.item_type]}{r.serial && <> — <span className="ltr">{r.serial}</span></>}
                     {r.battery_serial && <> — بتری <span className="ltr">{r.battery_serial}</span></>}
@@ -174,9 +190,9 @@ export default function NewSalePage() {
             {lines.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-400">جنسی اضافه نشده است. سریال شاسی یا بتری را اسکن یا تایپ کنید.</p>
             ) : (
-              <table className="mt-4 w-full text-sm">
+              <table className="mt-4 w-full table-fixed text-sm">
                 <thead className="border-b border-slate-200 text-xs text-slate-500">
-                  <tr><th className="py-2 text-start">شرح</th><th className="w-24 text-start">تعداد</th><th className="w-40 text-start">قیمت واحد</th>{canPrice && <th className="w-36 text-start">تخفیف</th>}<th className="w-32 text-end">جمع</th><th className="w-10" /></tr>
+                  <tr><th className="py-2 text-start">شرح</th><th className="w-20 text-start">تعداد</th><th className="w-36 text-start">قیمت واحد</th>{canPrice && <th className="w-32 text-start">تخفیف</th>}<th className="w-28 text-end">جمع</th><th className="w-10" /></tr>
                 </thead>
                 <tbody>
                   {lines.map((l) => {
@@ -190,7 +206,7 @@ export default function NewSalePage() {
                             <div className="flex gap-2">
                               <Icon className="mt-0.5 size-4 shrink-0 text-slate-400" />
                               <div>
-                                <div className="font-medium">{l.title}</div>
+                                <div className="latin-digits font-medium">{l.title}</div>
                                 <div className="text-xs text-slate-500">
                                   {l.serial && <span className="ltr">{l.serial}</span>}
                                   {l.battery_serial && <> — بتری <span className="ltr">{l.battery_serial}</span></>}
