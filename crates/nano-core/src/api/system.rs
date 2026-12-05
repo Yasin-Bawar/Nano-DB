@@ -1,0 +1,303 @@
+//! Device identity, first-run setup, registration with the cloud server and
+//! synchronization control.
+
+use nano_shared::sync::RegisterRequest;
+use nano_shared::Permission;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use super::{p, settings, Api};
+use crate::auth::{check_password_policy, hash_password};
+use crate::db;
+use crate::error::{ApiError, ApiResult};
+use crate::keystore::DEVICE_TOKEN;
+use crate::session::Ctx;
+use crate::sync::{self, normalize_server_url};
+use crate::util::{new_id, now_ts};
+use crate::writer::Writer;
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SyncStatus {
+    pub online: Option<bool>,
+    pub running: bool,
+    pub last_attempt_at: Option<String>,
+    pub last_error: Option<String>,
+    pub last_error_code: Option<String>,
+}
+
+pub fn ensure_device(conn: &Connection) -> ApiResult<String> {
+    let id: Option<String> = conn.query_row("SELECT id FROM device WHERE singleton = 1", [], |r| r.get(0)).optional()?;
+    if let Some(id) = id {
+        return Ok(id);
+    }
+    let id = new_id();
+    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "NANO-PC".into());
+    conn.execute(
+        "INSERT INTO device(singleton, id, name, code, registered, created_at) VALUES (1, ?1, ?2, 'D01', 0, ?3)",
+        params![id, name, now_ts()],
+    )?;
+    Ok(id)
+}
+
+pub fn device_info(conn: &Connection) -> ApiResult<Value> {
+    Ok(db::query_one(conn, "SELECT id, name, code, registered, server_url, created_at FROM device", &[], None)?
+        .map(|mut v| {
+            v["registered"] = json!(v["registered"] == json!(1));
+            v
+        })
+        .unwrap_or(Value::Null))
+}
+
+fn users_exist(conn: &Connection) -> ApiResult<bool> {
+    Ok(db::scalar_i64(conn, "SELECT count(*) FROM users WHERE deleted = 0", &[])? > 0)
+}
+
+pub fn app_status(_api: &Api, conn: &Connection) -> ApiResult<Value> {
+    Ok(json!({
+        "initialized": users_exist(conn)?,
+        "device": device_info(conn)?,
+        "store_name": settings::get_setting(conn, "store_name")?.unwrap_or_else(|| "NANO".into()),
+        "version": env!("CARGO_PKG_VERSION"),
+        "schema_version": db::schema_version(conn)?,
+    }))
+}
+
+#[derive(Deserialize)]
+struct CreateStore {
+    store_name: String,
+    #[serde(default)]
+    store_phone: String,
+    #[serde(default)]
+    store_address: String,
+    device_name: String,
+    admin_username: String,
+    admin_full_name: String,
+    admin_password: String,
+}
+
+/// First run on the first computer: create the administrator and store
+/// settings locally. The data is queued for upload once the computer is
+/// connected to the cloud server.
+pub fn create_store(api: &Api, conn: &Connection, params: Value) -> ApiResult<Value> {
+    let a: CreateStore = p(params)?;
+    if users_exist(conn)? {
+        return Err(ApiError::business("فروشگاه قبلاً راه‌اندازی شده است"));
+    }
+    check_password_policy(&a.admin_password)?;
+    let ctx = Ctx::system(&api.device_id);
+    let tx = conn.unchecked_transaction()?;
+    let w = Writer::new(&tx, &ctx);
+    let mut user = Map::new();
+    user.insert("username".into(), json!(a.admin_username.trim().to_lowercase()));
+    user.insert("full_name".into(), json!(a.admin_full_name.trim()));
+    user.insert("role".into(), json!("admin"));
+    user.insert("password_hash".into(), json!(hash_password(&a.admin_password)?));
+    user.insert("active".into(), json!(true));
+    user.insert("must_change_password".into(), json!(false));
+    let user = w.create("users", user)?;
+    settings::write_defaults(&w)?;
+    settings::put(&w, "store_name", a.store_name.trim())?;
+    settings::put(&w, "store_phone", a.store_phone.trim())?;
+    settings::put(&w, "store_address", a.store_address.trim())?;
+    let device_name = a.device_name.trim();
+    if !device_name.is_empty() {
+        tx.execute("UPDATE device SET name = ?1", [device_name])?;
+    }
+    w.audit("setup.store_created", "users", user["id"].as_str().unwrap_or_default(), json!({ "store": a.store_name }))?;
+    tx.commit()?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct JoinStore {
+    server_url: String,
+    device_name: String,
+    admin_username: String,
+    admin_password: String,
+}
+
+/// First run on an additional computer: register with the server using an
+/// administrator's credentials and download all store data.
+pub fn join_store(api: &Api, params: Value) -> ApiResult<Value> {
+    let a: JoinStore = p(params)?;
+    {
+        let conn = api.conn.lock().unwrap();
+        if users_exist(&conn)? {
+            return Err(ApiError::business("این کمپیوتر قبلاً راه‌اندازی شده است"));
+        }
+        let name = a.device_name.trim();
+        if !name.is_empty() {
+            conn.execute("UPDATE device SET name = ?1", [name])?;
+        }
+    }
+    let req = RegisterRequest {
+        device_name: a.device_name.trim().into(),
+        device_id: api.device_id.clone(),
+        bootstrap_token: None,
+        admin_username: Some(a.admin_username.trim().to_lowercase()),
+        admin_password: Some(a.admin_password),
+        requested_code: None,
+    };
+    do_register(api, &a.server_url, req)?;
+    let report = sync_now(api, None)?;
+    let conn = api.conn.lock().unwrap();
+    if !users_exist(&conn)? {
+        return Err(ApiError::business("اطلاعات کاربران از سرور دریافت نشد. لطفاً دوباره همگام‌سازی کنید."));
+    }
+    Ok(json!({ "ok": true, "sync": report }))
+}
+
+#[derive(Deserialize)]
+struct RegisterParams {
+    server_url: String,
+    #[serde(default)]
+    bootstrap_token: Option<String>,
+    #[serde(default)]
+    admin_username: Option<String>,
+    #[serde(default)]
+    admin_password: Option<String>,
+}
+
+/// Connect an already configured computer to the cloud server.
+pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> {
+    ctx.require(Permission::SettingsManage)?;
+    let a: RegisterParams = p(params)?;
+    let (name, code, has_documents) = {
+        let conn = api.conn.lock().unwrap();
+        let (name, code): (String, String) = conn.query_row("SELECT name, code FROM device", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let docs = db::scalar_i64(&conn, "SELECT count(*) FROM counters", &[])? > 0;
+        (name, code, docs)
+    };
+    let req = RegisterRequest {
+        device_name: name,
+        device_id: api.device_id.clone(),
+        bootstrap_token: a.bootstrap_token.filter(|s| !s.trim().is_empty()),
+        admin_username: a.admin_username.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()),
+        admin_password: a.admin_password.filter(|s| !s.is_empty()),
+        requested_code: has_documents.then_some(code),
+    };
+    do_register(api, &a.server_url, req)?;
+    {
+        let conn = api.conn.lock().unwrap();
+        crate::writer::audit_standalone(&conn, ctx, "device.registered", json!({ "server": a.server_url }))?;
+    }
+    let report = sync_now(api, Some(ctx));
+    Ok(json!({ "ok": true, "sync": report.ok() }))
+}
+
+fn do_register(api: &Api, server_url: &str, req: RegisterRequest) -> ApiResult<()> {
+    let url = normalize_server_url(server_url)?;
+    let transport = (api.transport)(&url, None)?;
+    transport.health()?;
+    let resp = transport.register(&req)?;
+    if resp.device_id != api.device_id {
+        return Err(ApiError::internal("server returned a different device id"));
+    }
+    api.secrets.set(DEVICE_TOKEN, &resp.device_token)?;
+    let conn = api.conn.lock().unwrap();
+    conn.execute(
+        "UPDATE device SET registered = 1, server_url = ?1, code = ?2",
+        params![url, resp.device_code],
+    )?;
+    Ok(())
+}
+
+/// Run a synchronization cycle now. Returns immediately if one is running.
+pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
+    let _ = ctx;
+    let Ok(_guard) = api.sync_lock.try_lock() else {
+        return Ok(json!({ "running": true }));
+    };
+    let (registered, url): (bool, Option<String>) = {
+        let conn = api.conn.lock().unwrap();
+        conn.query_row("SELECT registered, server_url FROM device", [], |r| Ok((r.get::<_, i64>(0)? == 1, r.get(1)?)))?
+    };
+    let Some(url) = url.filter(|_| registered) else {
+        return Err(ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"));
+    };
+    let token = api.secrets.get(DEVICE_TOKEN)?.ok_or_else(|| {
+        ApiError::new("DEVICE_UNAUTHORIZED", "کلید دستگاه پیدا نشد. لطفاً دستگاه را دوباره ثبت کنید.")
+    })?;
+    {
+        let mut st = api.status.lock().unwrap();
+        st.running = true;
+        st.last_attempt_at = Some(now_ts());
+    }
+    let result = (api.transport)(&url, Some(token)).and_then(|t| sync::run(&api.conn, t.as_ref(), &api.device_id));
+    let mut st = api.status.lock().unwrap();
+    st.running = false;
+    match &result {
+        Ok(_) => {
+            st.online = Some(true);
+            st.last_error = None;
+            st.last_error_code = None;
+            drop(st);
+            api.reload_session_timeout()?;
+        }
+        Err(e) => {
+            st.online = Some(e.code != "NETWORK");
+            st.last_error = Some(e.message.clone());
+            st.last_error_code = Some(e.code.to_string());
+            drop(st);
+            let conn = api.conn.lock().unwrap();
+            db::meta_set(&conn, "last_sync_error", Some(&e.message))?;
+        }
+    }
+    let report = result?;
+    Ok(json!({ "report": report }))
+}
+
+pub fn sync_status(api: &Api, conn: &Connection) -> ApiResult<Value> {
+    let st = api.status.lock().unwrap().clone();
+    Ok(json!({
+        "device": device_info(conn)?,
+        "pending_groups": sync::pending_count(conn)?,
+        "pending_rows": db::scalar_i64(conn, "SELECT count(DISTINCT entity || ':' || entity_id) FROM sync_outbox", &[])?,
+        "conflicts": sync::open_conflicts(conn)?,
+        "last_sync_at": db::meta_get(conn, "last_sync_at")?,
+        "last_report": db::meta_get(conn, "last_report")?.and_then(|s| serde_json::from_str::<Value>(&s).ok()),
+        "online": st.online,
+        "running": st.running,
+        "last_attempt_at": st.last_attempt_at,
+        "last_error": st.last_error.or(db::meta_get(conn, "last_sync_error")?),
+        "last_error_code": st.last_error_code,
+    }))
+}
+
+pub fn sync_queue(conn: &Connection, ctx: &Ctx) -> ApiResult<Value> {
+    ctx.require(Permission::SyncManage)?;
+    let rows = db::query_json(
+        conn,
+        "SELECT group_id, entity, entity_id, min(created_at) AS created_at, count(*) AS changes
+         FROM sync_outbox GROUP BY group_id, entity, entity_id ORDER BY min(seq) LIMIT 500",
+        &[],
+        None,
+    )?;
+    Ok(json!(rows))
+}
+
+#[derive(Deserialize)]
+struct ConflictsParams {
+    #[serde(default)]
+    include_resolved: bool,
+}
+
+pub fn conflicts(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
+    ctx.require(Permission::SyncManage)?;
+    let a: ConflictsParams = p(params)?;
+    Ok(json!(sync::list_conflicts(conn, a.include_resolved)?))
+}
+
+#[derive(Deserialize)]
+struct ResolveParams {
+    id: String,
+    resolution: String,
+}
+
+pub fn resolve(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
+    ctx.require(Permission::SyncManage)?;
+    let a: ResolveParams = p(params)?;
+    sync::resolve_conflict(conn, ctx, &a.id, &a.resolution)?;
+    Ok(json!({ "ok": true }))
+}

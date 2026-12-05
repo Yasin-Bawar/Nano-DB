@@ -1,0 +1,120 @@
+//! Wire protocol between the desktop application and the cloud server.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One changed row, sent as a full snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Change {
+    pub entity: String,
+    pub id: String,
+    /// The last server version this device had seen when the change was made.
+    /// `0` means the row has never been on the server.
+    pub base_version: i64,
+    pub row: Value,
+}
+
+/// Changes that must be applied atomically (for example a sale together with
+/// its items, warranties and the bicycle status change).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChangeGroup {
+    pub group_id: String,
+    pub changes: Vec<Change>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushRequest {
+    pub protocol: u32,
+    pub device_id: String,
+    pub groups: Vec<ChangeGroup>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupStatus {
+    /// Every change was written to the central database.
+    Applied,
+    /// Another device changed one of the rows first; nothing was written.
+    Conflict,
+    /// The server refused the group (validation or business rule); nothing was written.
+    Rejected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppliedRow {
+    pub entity: String,
+    pub id: String,
+    pub version: i64,
+    pub server_seq: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GroupResult {
+    pub group_id: String,
+    pub status: GroupStatus,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub applied: Vec<AppliedRow>,
+    /// For conflicts: the current server copy of each conflicting row.
+    #[serde(default)]
+    pub server_rows: Vec<ServerRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PushResponse {
+    pub results: Vec<GroupResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ServerRow {
+    pub entity: String,
+    pub server_seq: i64,
+    pub row: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullResponse {
+    pub changes: Vec<ServerRow>,
+    pub next_cursor: i64,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterRequest {
+    pub device_name: String,
+    /// Device id generated locally on first start.
+    pub device_id: String,
+    /// Either a bootstrap token (first device, empty server) ...
+    #[serde(default)]
+    pub bootstrap_token: Option<String>,
+    /// ... or the credentials of an administrator.
+    #[serde(default)]
+    pub admin_username: Option<String>,
+    #[serde(default)]
+    pub admin_password: Option<String>,
+    /// Short code already used in this device's document numbers, if any.
+    #[serde(default)]
+    pub requested_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterResponse {
+    pub device_id: String,
+    pub device_code: String,
+    pub device_token: String,
+    pub server_empty: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthResponse {
+    pub status: String,
+    pub protocol: u32,
+    pub server_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiErrorBody {
+    pub error: String,
+    pub message: String,
+}
