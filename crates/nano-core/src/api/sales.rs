@@ -228,7 +228,13 @@ pub fn create(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
         if it.unit_price < list_price || it.discount > 0 {
             needs_discount_permission = true;
         }
+        if it.quantity <= 0 {
+            return Err(ApiError::validation(&field, "تعداد باید بزرگتر از صفر باشد"));
+        }
         let line_total = it.quantity * it.unit_price - it.discount;
+        if line_total < 0 {
+            return Err(ApiError::validation(&field, "تخفیف از قیمت جنس بیشتر است"));
+        }
         let mut li = Map::new();
         li.insert("sale_id".into(), json!(sale_id));
         li.insert("item_type".into(), json!(it.item_type));

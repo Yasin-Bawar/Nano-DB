@@ -118,6 +118,25 @@ impl Api {
         Ok(api)
     }
 
+    /// Background synchronization (called by the desktop shell on a timer).
+    /// Does nothing when this computer is not connected to a server yet.
+    pub fn background_sync(&self) -> ApiResult<Option<Value>> {
+        let registered = {
+            let conn = self.conn.lock().unwrap();
+            db::scalar_i64(&conn, "SELECT registered FROM device", &[])? == 1
+        };
+        if !registered {
+            return Ok(None);
+        }
+        system::sync_now(self, None).map(Some)
+    }
+
+    /// Current synchronization status (same shape as `sync.status`).
+    pub fn sync_status(&self) -> ApiResult<Value> {
+        let conn = self.conn.lock().unwrap();
+        system::sync_status(self, &conn)
+    }
+
     pub fn reload_session_timeout(&self) -> ApiResult<()> {
         let conn = self.conn.lock().unwrap();
         self.apply_session_timeout(&conn)
@@ -243,6 +262,8 @@ impl Api {
             "service.list" => service::list(conn, &ctx, params),
             "service.get" => service::get(conn, &ctx, params),
             "service.save" => service::save(conn, &ctx, params),
+            "service.technicians" => service::technicians(conn, &ctx),
+            "service.customer_items" => service::customer_items(conn, &ctx, params),
 
             "reports.dashboard" => reports::dashboard(self, conn, &ctx),
             "reports.sales" => reports::sales(conn, &ctx, params),

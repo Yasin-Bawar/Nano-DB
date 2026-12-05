@@ -132,3 +132,58 @@ pub fn save(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     tx.commit()?;
     Ok(Value::Object(row))
 }
+
+/// Active employees that can be assigned to a service order.
+pub fn technicians(conn: &Connection, ctx: &Ctx) -> ApiResult<Value> {
+    ctx.require(Permission::ServiceView)?;
+    Ok(json!(db::query_json(
+        conn,
+        "SELECT id, full_name, role FROM users WHERE deleted = 0 AND active = 1 ORDER BY role = 'technician' DESC, full_name",
+        &[],
+        None,
+    )?))
+}
+
+/// Bicycles and batteries the customer bought here, with their warranty (if any).
+pub fn customer_items(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
+    ctx.require(Permission::ServiceView)?;
+    #[derive(serde::Deserialize)]
+    struct P {
+        customer_id: String,
+    }
+    let a: P = p(params)?;
+    let rows = db::query_json(
+        conn,
+        "SELECT i.item_type, i.item_id, i.description, s.sale_date, s.invoice_no,
+                coalesce(b.frame_serial, bt.serial) AS serial,
+                w.id AS warranty_id, w.warranty_no, w.end_date,
+                CASE WHEN w.status = 'active' AND w.end_date < ?2 THEN 'expired' ELSE w.status END AS warranty_status
+         FROM sale_items i JOIN sales s ON s.id = i.sale_id
+         LEFT JOIN bicycles b ON i.item_type = 'bicycle' AND b.id = i.item_id
+         LEFT JOIN batteries bt ON i.item_type = 'battery' AND bt.id = i.item_id
+         LEFT JOIN warranties w ON w.sale_id = s.id AND w.item_id = i.item_id AND w.deleted = 0
+         WHERE s.customer_id = ?1 AND s.status = 'completed' AND s.deleted = 0 AND i.deleted = 0
+           AND i.item_type IN ('bicycle', 'battery')
+         ORDER BY s.sale_date DESC",
+        &[a.customer_id.clone().into(), today().into()],
+        None,
+    )?;
+    // Batteries installed on a sold bicycle have their own warranty but no invoice line.
+    let extra = db::query_json(
+        conn,
+        "SELECT w.item_type, w.item_id, w.description, w.start_date AS sale_date, s.invoice_no, w.serial,
+                w.id AS warranty_id, w.warranty_no, w.end_date,
+                CASE WHEN w.status = 'active' AND w.end_date < ?2 THEN 'expired' ELSE w.status END AS warranty_status
+         FROM warranties w LEFT JOIN sales s ON s.id = w.sale_id
+         WHERE w.customer_id = ?1 AND w.deleted = 0 ORDER BY w.start_date DESC",
+        &[a.customer_id.into(), today().into()],
+        None,
+    )?;
+    let mut rows = rows;
+    for e in extra {
+        if !rows.iter().any(|r| r["item_id"] == e["item_id"]) {
+            rows.push(e);
+        }
+    }
+    Ok(json!(rows))
+}

@@ -220,3 +220,55 @@ fn stock_cannot_go_negative() {
     let r = app.call("products.adjust_stock", json!({ "product_id": p["id"], "quantity": 4, "reason": "purchase", "unit_cost": 200 }));
     assert_eq!(r["stock"], json!(5));
 }
+
+#[test]
+fn invalid_sale_lines_rejected() {
+    let app = TestApp::new();
+    let cust = app.customer("Line Test");
+    let bike = app.bicycle("fr-9001", 50000);
+    // Discount larger than the line amount.
+    let err = app.call_as(&app.admin, "sales.create", json!({
+        "customer_id": cust,
+        "items": [{ "item_type": "bicycle", "item_id": bike, "unit_price": 50000, "discount": 60000 }]
+    })).unwrap_err();
+    assert_eq!(err.field.as_deref(), Some("items.0"));
+    // Zero / negative quantity.
+    let err = app.call_as(&app.admin, "sales.create", json!({
+        "customer_id": cust,
+        "items": [{ "item_type": "service", "description": "نصب", "quantity": 0, "unit_price": 500 }]
+    })).unwrap_err();
+    assert_eq!(err.field.as_deref(), Some("items.0"));
+    // Nothing was written: the bicycle is still in stock.
+    let b = app.call("bicycles.get", json!({ "id": bike }));
+    assert_eq!(b["bicycle"]["status"], json!("in_stock"));
+}
+
+#[test]
+fn service_helpers_list_customer_items_and_technicians() {
+    let app = TestApp::new();
+    let cust = app.customer("Service Customer");
+    let bike = app.bicycle("fr-7001", 55000);
+    let bat = app.battery("bt-7001", 12000);
+    app.call("bicycles.save", json!({ "row": { "id": bike, "battery_id": bat } }));
+    app.call("sales.create", json!({
+        "customer_id": cust,
+        "items": [{ "item_type": "bicycle", "item_id": bike, "unit_price": 55000 }]
+    }));
+    let items = app.call("service.customer_items", json!({ "customer_id": cust }));
+    let items = items.as_array().unwrap();
+    // The bicycle (invoice line) and its installed battery (own warranty).
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(items.iter().any(|i| i["item_type"] == json!("bicycle") && i["warranty_status"] == json!("active")));
+    assert!(items.iter().any(|i| i["item_type"] == json!("battery") && i["item_id"] == json!(bat)));
+
+    // A warranty claim against the bicycle's warranty is accepted.
+    let w = items.iter().find(|i| i["item_type"] == json!("bicycle")).unwrap();
+    let order = app.call("service.save", json!({ "row": {
+        "customer_id": cust, "bicycle_id": bike, "warranty_id": w["warranty_id"], "is_warranty_claim": true, "problem": "موتور صدا می‌دهد"
+    } }));
+    assert_eq!(order["status"], json!("received"));
+    assert!(order["order_no"].as_str().unwrap().starts_with("SRV-"));
+
+    let techs = app.call("service.technicians", json!({}));
+    assert!(!techs.as_array().unwrap().is_empty());
+}

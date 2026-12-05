@@ -38,6 +38,11 @@ pub trait Transport: Send + Sync {
 
 pub type TransportFactory = Box<dyn Fn(&str, Option<String>) -> ApiResult<Box<dyn Transport>> + Send + Sync>;
 
+/// The production transport: HTTPS to the NANO server.
+pub fn http_factory() -> TransportFactory {
+    Box::new(|url, token| Ok(Box::new(HttpTransport::new(url, token)?) as Box<dyn Transport>))
+}
+
 /// Validate and normalise a server URL. HTTPS is required except for a
 /// server on the same machine (development / testing).
 pub fn normalize_server_url(url: &str) -> ApiResult<String> {
