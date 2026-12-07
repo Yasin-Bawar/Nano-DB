@@ -5,6 +5,7 @@ import {
   ShieldCheck, ShoppingCart, Users, Wallet, Wrench, UserCog, ScrollText, AlertTriangle,
 } from "lucide-react";
 import type { AppStatus } from "../App";
+import type { ServerInfo } from "../components/ServerSettings";
 import { useAuth } from "../context/AuthContext";
 import type { Permission } from "../lib/permissions";
 import { useHotkey } from "../lib/hooks";
@@ -66,6 +67,10 @@ export interface SyncStatus {
   running: boolean;
   last_error: string | null;
   last_error_code: string | null;
+  shop_name?: string | null;
+  server?: ServerInfo;
+  /** Realtime channel connected (null: not connected to the online database). */
+  realtime?: boolean | null;
 }
 
 function SyncIndicator() {
@@ -98,7 +103,7 @@ function SyncIndicator() {
   const registered = s.device.registered;
   const offline = registered && s.online === false;
   const label = !registered
-    ? "حالت محلی (بدون سرور)"
+    ? "حالت محلی (وصل نشده به پایگاه داده آنلاین)"
     : s.running
       ? "در حال همگام‌سازی..."
       : offline
@@ -107,7 +112,9 @@ function SyncIndicator() {
           ? `${faDigits(s.conflicts)} تعارض نیاز به بررسی`
           : s.pending_groups > 0
             ? `${faDigits(s.pending_groups)} تغییر در انتظار ارسال`
-            : "همگام با سرور";
+            : s.realtime
+              ? "همگام — به‌روزرسانی لحظه‌ای"
+              : "همگام با پایگاه داده آنلاین";
   return (
     <button
       onClick={syncNow}

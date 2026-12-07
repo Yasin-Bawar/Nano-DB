@@ -15,9 +15,6 @@ use nano_core::{Api, ApiError};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// Seconds between automatic synchronization attempts.
-const SYNC_INTERVAL: Duration = Duration::from_secs(60);
-
 struct AppState {
     data_dir: PathBuf,
     /// The core, or the reason it could not be opened (e.g. the encryption
@@ -40,7 +37,7 @@ fn open_api(data_dir: &std::path::Path) -> Result<Arc<Api>, ApiError> {
 #[tauri::command]
 async fn rpc(state: State<'_, AppState>, app: AppHandle, token: Option<String>, method: String, params: Option<Value>) -> Result<Value, ApiError> {
     let api = state.api()?;
-    let notify = matches!(method.as_str(), "sync.run" | "sync.resolve" | "device.register" | "setup.join_store");
+    let notify = matches!(method.as_str(), "sync.run" | "sync.resolve" | "device.register" | "setup.join_store" | "setup.create_store");
     let result = tauri::async_runtime::spawn_blocking(move || {
         let r = api.call(token.as_deref(), &method, params.unwrap_or(Value::Null));
         (r, api)
@@ -89,29 +86,31 @@ fn emit_status(app: &AppHandle, api: &Api) {
     }
 }
 
-/// Background work: synchronization every minute and a daily backup.
+/// Background work: synchronization (right after local changes, when the
+/// online database announces changes from other computers, and every minute)
+/// and a daily backup.
 fn start_background(app: AppHandle) {
     std::thread::Builder::new()
         .name("nano-background".into())
         .spawn(move || {
-            std::thread::sleep(Duration::from_secs(5));
-            loop {
-                let state = app.state::<AppState>();
-                if let Ok(api) = state.api() {
-                    match nano_core::backup::auto_backup(&api) {
+            std::thread::sleep(Duration::from_secs(3));
+            let handle = app.clone();
+            nano_core::worker::run(
+                move || handle.state::<AppState>().api().ok(),
+                |api, report| {
+                    // Data from other computers arrived: open pages reload.
+                    let pulled = report.and_then(|r| r["report"]["pulled_rows"].as_u64()).unwrap_or(0);
+                    if pulled > 0 {
+                        let _ = app.emit("data-changed", pulled);
+                    }
+                    match nano_core::backup::auto_backup(api) {
                         Ok(Some(p)) => log::info!("automatic backup written to {}", p.display()),
                         Ok(None) => {}
                         Err(e) => log::error!("automatic backup failed: {e}"),
                     }
-                    match api.background_sync() {
-                        Ok(Some(_)) => {}
-                        Ok(None) => {}
-                        Err(e) => log::info!("background sync: {e}"),
-                    }
-                    emit_status(&app, &api);
-                }
-                std::thread::sleep(SYNC_INTERVAL);
-            }
+                    emit_status(&app, api);
+                },
+            );
         })
         .expect("failed to start background thread");
 }

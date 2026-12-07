@@ -28,12 +28,14 @@ import SyncPage from "./pages/SyncPage";
 import SettingsPage from "./pages/SettingsPage";
 import AuditPage from "./pages/AuditPage";
 import { RequirePermission } from "./layout/RequirePermission";
+import type { ServerInfo } from "./components/ServerSettings";
 
 export interface AppStatus {
   initialized: boolean;
   store_name: string;
   version: string;
   device: { id: string; name: string; code: string; registered: boolean; server_url: string | null };
+  server?: ServerInfo;
 }
 
 function Shell() {
@@ -56,7 +58,7 @@ function Shell() {
 
   if (bootError) return <BootErrorPage error={bootError} onRetry={load} />;
   if (!status) return <div className="grid h-full place-items-center"><Spinner label="در حال آماده‌سازی NANO..." /></div>;
-  if (!status.initialized) return <SetupPage onDone={load} />;
+  if (!status.initialized) return <SetupPage server={status.server} onDone={load} />;
   if (!user) return <LoginPage status={status} />;
 
   return (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, CloudOff, Link2, RefreshCw, Server } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CloudOff, Link2, Radio, RefreshCw, Server } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useAuth } from "../context/AuthContext";
 import { isTauri, rpc } from "../lib/api";
@@ -10,10 +10,11 @@ import type { SyncStatus } from "../layout/AppLayout";
 import { DataTable } from "../components/DataTable";
 import { ConfirmDialog } from "../components/Modal";
 import { useToast } from "../components/Toast";
-import { Badge, Button, Card, ErrorBox, Field, Input, InfoRow, Kbd, PageHeader, Tabs } from "../components/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, InfoRow, Kbd, PageHeader, Select, Tabs } from "../components/ui";
+import { ServerSettings, serverParams, type ServerInfo, type ServerParams } from "../components/ServerSettings";
 
 /** Fields to hide in the side-by-side comparison. */
-const META = new Set(["created_at", "created_by", "updated_by", "origin_device", "sync_state", "server_seq", "password_hash"]);
+const META = new Set(["created_at", "created_by", "updated_by", "origin_device", "sync_state", "server_seq", "password_hash", "password_bcrypt"]);
 
 function show(v: unknown) {
   if (v === null || v === undefined || v === "") return <span className="text-slate-300">—</span>;
@@ -86,46 +87,80 @@ function ConflictCard({ c, onResolved }: { c: any; onResolved: () => void }) {
   );
 }
 
-function RegisterDevice({ onDone }: { onDone: () => void }) {
+interface Shop {
+  id: string;
+  name: string;
+  city: string | null;
+}
+
+function RegisterDevice({ server, onDone }: { server?: ServerInfo; onDone: () => void }) {
   const toast = useToast();
-  const [url, setUrl] = useState("https://");
-  const [mode, setMode] = useState<"admin" | "token">("admin");
+  const [srv, setSrv] = useState<ServerParams>({});
+  const [mode, setMode] = useState<"new" | "existing">(server?.shop_id ? "existing" : "new");
+  const [signupCode, setSignupCode] = useState("");
+  const [city, setCity] = useState("");
+  const [shops, setShops] = useState<Shop[] | null>(null);
+  const [shopId, setShopId] = useState(server?.shop_id ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [token, setToken] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const loadShops = async () => {
+    setErr(null);
+    try {
+      setShops(await rpc<Shop[]>("setup.list_shops", { ...serverParams(srv) }));
+    } catch (e: any) {
+      setErr(e.code === "NETWORK" ? "اتصال به پایگاه داده آنلاین برقرار نشد. انترنت را بررسی کنید." : e.message);
+    }
+  };
+  useEffect(() => {
+    if (mode === "existing" && server?.configured && !shops) loadShops();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
   const submit = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await rpc("device.register", mode === "token" ? { server_url: url, bootstrap_token: token } : { server_url: url, admin_username: username, admin_password: password });
-      toast.success("این کمپیوتر به سرور مرکزی وصل شد");
+      await rpc("device.register", mode === "new"
+        ? { ...serverParams(srv), signup_code: signupCode, city }
+        : { ...serverParams(srv), shop_id: shopId, admin_username: username, admin_password: password });
+      toast.success("این کمپیوتر به پایگاه داده آنلاین وصل شد");
       setPassword("");
-      setToken("");
+      setSignupCode("");
       onDone();
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e.code === "NETWORK" ? "اتصال به پایگاه داده آنلاین برقرار نشد. انترنت را بررسی کنید و دوباره تلاش کنید." : e.message);
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Card title={<span className="flex items-center gap-2"><Link2 className="size-5 text-brand-600" />اتصال به سرور مرکزی</span>}>
+    <Card title={<span className="flex items-center gap-2"><Link2 className="size-5 text-brand-600" />اتصال به پایگاه داده آنلاین</span>}>
       <p className="mb-4 text-sm leading-7 text-slate-600">
-        تا زمانی که این کمپیوتر به سرور وصل نشود، همه اطلاعات فقط در همین کمپیوتر (به صورت رمزگذاری شده) نگهداری می‌شود.
-        پس از اتصال، تغییرات این کمپیوتر به سرور ارسال و تغییرات کمپیوترهای دیگر دریافت می‌شود.
+        تا زمانی که این کمپیوتر وصل نشود، همه اطلاعات فقط در همین کمپیوتر (به صورت رمزگذاری شده) نگهداری می‌شود.
+        پس از اتصال، تغییرات این کمپیوتر بلافاصله ارسال و تغییرات کمپیوترهای دیگر دریافت می‌شود. هیچ اطلاعاتی از این کمپیوتر حذف نمی‌شود.
       </p>
       <form className="grid max-w-2xl gap-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <ErrorBox message={err} />
-        <Field label="آدرس سرور" hint="آدرس را از مسئول فنی بگیرید، مثلاً https://nano.example.com"><Input value={url} onChange={(e) => setUrl(e.target.value)} className="ltr text-left" /></Field>
-        <Tabs value={mode} onChange={setMode} tabs={[{ value: "admin", label: "با حساب مدیر سرور" }, { value: "token", label: "با کد راه‌اندازی (سرور جدید)" }]} />
-        {mode === "admin" ? <>
+        <ServerSettings server={server} value={srv} onChange={setSrv} />
+        <Tabs value={mode} onChange={setMode} tabs={[{ value: "new", label: "ثبت این فروشگاه (فروشگاه جدید)" }, { value: "existing", label: "اتصال به فروشگاه موجود" }]} />
+        {mode === "new" ? <>
+          <Field label="کد ثبت فروشگاه" hint="این کد را از مسئول فنی بگیرید."><Input type="password" value={signupCode} onChange={(e) => setSignupCode(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
+          <Field label="شهر"><Input value={city} onChange={(e) => setCity(e.target.value)} /></Field>
+        </> : <>
+          <Field label="فروشگاه">
+            <div className="flex gap-2">
+              <Select value={shopId} onChange={(e) => setShopId(e.target.value)} className="flex-1">
+                <option value="">انتخاب کنید...</option>
+                {(shops ?? []).map((sh) => <option key={sh.id} value={sh.id}>{sh.name}{sh.city ? ` — ${sh.city}` : ""}</option>)}
+                {shopId && !shops?.some((sh) => sh.id === shopId) && <option value={shopId}>{server?.shop_name ?? shopId}</option>}
+              </Select>
+              <Button icon={<RefreshCw className="size-4" />} onClick={loadShops}>دریافت فهرست</Button>
+            </div>
+          </Field>
           <Field label="نام کاربری مدیر"><Input value={username} onChange={(e) => setUsername(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
-          <Field label="رمز عبور مدیر" hint="رمز فقط برای همین درخواست به سرور فرستاده می‌شود و در این کمپیوتر ذخیره نمی‌شود."><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
-        </> : (
-          <Field label="کد راه‌اندازی سرور" hint="فقط برای اولین کمپیوتر، وقتی سرور هنوز هیچ کاربری ندارد."><Input type="password" value={token} onChange={(e) => setToken(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
-        )}
+          <Field label="رمز عبور مدیر" hint="رمز فقط برای همین درخواست فرستاده می‌شود و در این کمپیوتر ذخیره نمی‌شود."><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
+        </>}
         <div><Button type="submit" variant="primary" loading={busy}>اتصال</Button></div>
       </form>
     </Card>
@@ -189,7 +224,7 @@ export default function SyncPage() {
   const resolved = (conflicts.data ?? []).filter((c) => c.resolved_at);
   return (
     <div>
-      <PageHeader title="همگام‌سازی" subtitle="ارسال تغییرات این کمپیوتر به سرور مرکزی و دریافت تغییرات کمپیوترهای دیگر"
+      <PageHeader title="همگام‌سازی" subtitle="ارسال تغییرات این کمپیوتر به پایگاه داده آنلاین و دریافت تغییرات کمپیوترهای دیگر"
         actions={s?.device?.registered && <Button variant="primary" loading={running || s.running} icon={<RefreshCw className="size-4" />} onClick={run}>همگام‌سازی اکنون <Kbd>F8</Kbd></Button>} />
       <ErrorBox message={status.error} />
       {s && (
@@ -197,7 +232,8 @@ export default function SyncPage() {
           <Card title={<span className="flex items-center gap-2"><Server className="size-5 text-slate-400" />این کمپیوتر</span>}>
             <InfoRow label="نام">{s.device.name}</InfoRow>
             <InfoRow label="کد دستگاه"><span className="ltr font-mono">{s.device.code}</span></InfoRow>
-            <InfoRow label="سرور">{s.device.registered ? <span className="ltr text-xs">{s.device.server_url}</span> : <Badge tone="amber">وصل نشده</Badge>}</InfoRow>
+            <InfoRow label="فروشگاه">{s.device.registered ? (s.shop_name ?? "—") : <Badge tone="amber">وصل نشده</Badge>}</InfoRow>
+            {s.device.registered && <InfoRow label="پایگاه داده آنلاین"><span className="ltr text-xs">{s.device.server_url}</span></InfoRow>}
           </Card>
           <Card title="وضعیت اتصال">
             <div className="mb-2 flex items-center gap-2 text-lg font-semibold">
@@ -206,6 +242,12 @@ export default function SyncPage() {
                 : s.last_error ? <><AlertTriangle className="size-6 text-red-500" />خطا</>
                 : <><CheckCircle2 className="size-6 text-emerald-600" />متصل</>}
             </div>
+            {s.device.registered && (
+              <InfoRow label="به‌روزرسانی لحظه‌ای">
+                {s.realtime ? <span className="flex items-center gap-1 text-emerald-700"><Radio className="size-4" />فعال</span>
+                  : <span className="text-slate-500">غیرفعال (همگام‌سازی هر دقیقه)</span>}
+              </InfoRow>
+            )}
             <InfoRow label="آخرین همگام‌سازی موفق">{relativeTime(s.last_sync_at)}</InfoRow>
             {s.last_attempt_at && <InfoRow label="آخرین تلاش">{relativeTime(s.last_attempt_at)}</InfoRow>}
             {s.last_error && <p className="mt-2 rounded bg-red-50 p-2 text-xs text-red-700">{s.last_error}</p>}
@@ -222,13 +264,14 @@ export default function SyncPage() {
       )}
       <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm leading-7 text-sky-900">
         هنگام قطع انترنت، کار عادی ادامه می‌یابد و همه تغییرات در همین کمپیوتر نگهداری می‌شوند. اطلاعات ارسال‌نشده هرگز حذف نمی‌شود.
-        کمپیوترهای دیگر تغییرات این کمپیوتر را فقط پس از همگام‌سازی هر دو طرف می‌بینند؛ در حالت آفلاین به‌روزرسانی لحظه‌ای وجود ندارد.
-        همگام‌سازی خودکار هر یک دقیقه انجام می‌شود.
+        وقتی انترنت وصل است، هر تغییر در چند ثانیه به پایگاه داده آنلاین ارسال می‌شود و کمپیوترهای دیگر فروشگاه آن را فوراً دریافت می‌کنند.
+        در حالت آفلاین به‌روزرسانی لحظه‌ای وجود ندارد: کمپیوترهای دیگر تغییرات این کمپیوتر را پس از وصل شدن دوباره انترنت می‌بینند.
+        علاوه بر این، همگام‌سازی خودکار هر یک دقیقه انجام می‌شود.
       </div>
       <ConfirmDialog open={recoverAsk} title="ارسال دوباره اطلاعات به سرور"
         message="پایگاه داده سرور از یک نسخه پشتیبان قدیمی‌تر بازگردانی شده است. اطلاعاتی که در این کمپیوتر هست و در سرور نیست دوباره ارسال می‌شود. هیچ اطلاعاتی از این کمپیوتر حذف نمی‌شود. این کار را در هر کمپیوتر فروشگاه یک بار انجام دهید."
         confirmLabel="ارسال دوباره" onConfirm={recover} onClose={() => setRecoverAsk(false)} />
-      {s && !s.device.registered && can("settings.manage") && <div className="mt-4"><RegisterDevice onDone={reloadAll} /></div>}
+      {s && (!s.device.registered || s.last_error_code === "DEVICE_UNAUTHORIZED") && can("settings.manage") && <div className="mt-4"><RegisterDevice server={s.server} onDone={reloadAll} /></div>}
       {manage && (
         <div className="mt-6">
           <Tabs value={tab} onChange={setTab} tabs={[

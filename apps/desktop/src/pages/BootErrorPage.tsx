@@ -22,7 +22,7 @@ export default function BootErrorPage({ error, onRetry }: { error: { code: strin
           <ErrorBox message={err} />
           {keyProblem && (
             <p className="rounded-lg bg-slate-50 p-3 text-sm leading-7 text-slate-600">
-              اگر این کمپیوتر به سرور مرکزی وصل بوده، می‌توانید با یک پایگاه داده خالی شروع کنید و اطلاعات را دوباره از سرور دریافت کنید. فایل فعلی حذف نمی‌شود و در پوشه برنامه نگهداری می‌گردد.
+              اگر این کمپیوتر به پایگاه داده آنلاین وصل بوده، می‌توانید با یک پایگاه داده خالی شروع کنید و اطلاعات را دوباره از آن دریافت کنید. فایل فعلی حذف نمی‌شود و در پوشه برنامه نگهداری می‌گردد.
             </p>
           )}
           <div className="flex gap-2">
@@ -35,7 +35,7 @@ export default function BootErrorPage({ error, onRetry }: { error: { code: strin
         open={confirm}
         danger
         title="شروع با پایگاه داده جدید"
-        message="پایگاه داده فعلی کنار گذاشته می‌شود (حذف نمی‌شود). سپس می‌توانید از نسخه پشتیبان بازیابی کنید یا به سرور مرکزی وصل شوید. ادامه می‌دهید؟"
+        message="پایگاه داده فعلی کنار گذاشته می‌شود (حذف نمی‌شود). سپس می‌توانید از نسخه پشتیبان بازیابی کنید یا به فروشگاه موجود در پایگاه داده آنلاین وصل شوید. ادامه می‌دهید؟"
         confirmLabel="ادامه"
         onClose={() => setConfirm(false)}
         onConfirm={async () => {

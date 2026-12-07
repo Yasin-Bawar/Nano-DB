@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 /** Error returned by the NANO core. `code` is stable, `message` is Dari. */
 export class ApiError extends Error {
@@ -70,4 +71,24 @@ async function bridge<T>(method: string, params: Record<string, unknown>): Promi
   const body = await r.json();
   if ("err" in body) throw body.err;
   return body.ok as T;
+}
+
+const dataListeners = new Set<() => void>();
+let dataListening = false;
+
+/**
+ * Called when the background synchronization downloaded changes from other
+ * computers, so open pages can show them without a manual refresh.
+ */
+export function onDataChanged(fn: () => void) {
+  dataListeners.add(fn);
+  if (!dataListening && isTauri()) {
+    dataListening = true;
+    listen("data-changed", () => dataListeners.forEach((f) => f())).catch(() => {
+      dataListening = false;
+    });
+  }
+  return () => {
+    dataListeners.delete(fn);
+  };
 }

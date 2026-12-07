@@ -18,7 +18,8 @@ mod users;
 mod warranties;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use nano_shared::permissions::effective_permissions;
@@ -59,6 +60,11 @@ pub struct Api {
     pub device_id: String,
     pub(crate) sync_lock: Mutex<()>,
     pub(crate) status: Mutex<SyncStatus>,
+    /// Set when local changes (or a realtime message) ask for a
+    /// synchronization; the background worker waits on it.
+    wake: (Mutex<bool>, Condvar),
+    /// Connection state of the realtime listener, if one is running.
+    realtime: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 /// Deserialize method parameters.
@@ -113,9 +119,52 @@ impl Api {
             device_id,
             sync_lock: Mutex::new(()),
             status: Mutex::new(SyncStatus::default()),
+            wake: (Mutex::new(false), Condvar::new()),
+            realtime: Mutex::new(None),
         };
         api.reload_session_timeout()?;
         Ok(api)
+    }
+
+    /// Ask the background worker to synchronize soon.
+    pub fn request_sync(&self) {
+        *self.wake.0.lock().unwrap() = true;
+        self.wake.1.notify_all();
+    }
+
+    /// Wait until a synchronization is requested or `timeout` passes.
+    /// Returns whether one was requested (and clears the request).
+    pub fn wait_for_sync_request(&self, timeout: Duration) -> bool {
+        let guard = self.wake.0.lock().unwrap();
+        let (mut guard, _) = self.wake.1.wait_timeout_while(guard, timeout, |requested| !*requested).unwrap();
+        std::mem::replace(&mut *guard, false)
+    }
+
+    /// The realtime channel of this computer's shop, once it is connected to
+    /// the online database and has downloaded the shop's details.
+    pub fn realtime_target(&self) -> ApiResult<Option<crate::realtime::Target>> {
+        let conn = self.conn.lock().unwrap();
+        if db::scalar_i64(&conn, "SELECT registered FROM device", &[])? != 1 {
+            return Ok(None);
+        }
+        let (Some(ep), Some(topic)) = (system::endpoint(&conn)?, db::meta_get(&conn, "realtime_topic")?) else {
+            return Ok(None);
+        };
+        Ok(crate::realtime::Target::for_shop(&ep, &topic))
+    }
+
+    /// Report the realtime listener's connection flag in the status.
+    pub fn set_realtime_flag(&self, flag: Option<Arc<AtomicBool>>) {
+        *self.realtime.lock().unwrap() = flag;
+    }
+
+    pub(crate) fn realtime_connected(&self) -> Option<bool> {
+        self.realtime.lock().unwrap().as_ref().map(|f| f.load(Ordering::SeqCst))
+    }
+
+    fn outbox_mark(&self) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        db::scalar_i64(&conn, "SELECT coalesce(max(seq), 0) FROM sync_outbox", &[]).unwrap_or(0)
     }
 
     /// Background synchronization (called by the desktop shell on a timer).
@@ -184,6 +233,16 @@ impl Api {
 
     /// Single entry point used by the user interface.
     pub fn call(&self, token: Option<&str>, method: &str, params: Value) -> ApiResult<Value> {
+        let before = self.outbox_mark();
+        let result = self.dispatch(token, method, params);
+        // New local changes are uploaded right away when online.
+        if self.outbox_mark() > before {
+            self.request_sync();
+        }
+        result
+    }
+
+    fn dispatch(&self, token: Option<&str>, method: &str, params: Value) -> ApiResult<Value> {
         // Methods that perform network I/O manage the database lock themselves.
         match method {
             "setup.join_store" => return system::join_store(self, params),

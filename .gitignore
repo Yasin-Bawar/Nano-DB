@@ -3,7 +3,7 @@ node_modules/
 dist/
 *.db
 *.db-*
-.env
 *.key
 apps/desktop/src-tauri/gen/schemas/
 coverage/
+config.bat

@@ -21,6 +21,7 @@ zeroize.workspace = true
 log.workspace = true
 base64.workspace = true
 bcrypt = "0.15"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -29,3 +30,4 @@ keyring = { version = "3", features = ["windows-native"] }
 [dev-dependencies]
 tempfile = "3"
 postgres = "0.19"
+tungstenite = "0.24"

@@ -448,3 +448,47 @@ fn online_schema_and_validation_match_registry() {
         assert_eq!(sql, rust, "{entity} {row}");
     }
 }
+
+/// With the background worker running, a sale saved on A appears on B by
+/// itself within seconds: A uploads right after saving, the database
+/// broadcasts on the shop channel and B downloads.
+#[test]
+fn changes_reach_the_other_computer_without_manual_sync() {
+    let sb = require_supabase!();
+    let (a, ta, b, tb) = two_computers(&sb);
+    let (a, b) = (Arc::new(a.api), Arc::new(b.api));
+    for api in [a.clone(), b.clone()] {
+        std::thread::spawn(move || nano_core::worker::run(move || Some(api.clone()), |_, _| {}));
+    }
+    let wait_for = |what: &str, f: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !f() {
+            assert!(std::time::Instant::now() < until, "timed out waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    wait_for("realtime on B", &|| call(&b, &tb, "sync.status", json!({}))["realtime"] == json!(true));
+
+    let cust = call(&a, &ta, "customers.save", json!({ "row": { "full_name": "زنده", "phone": "0700444555" } }));
+    wait_for("customer on B", &|| b.call(Some(&tb), "customers.get", json!({ "id": cust["id"] })).is_ok());
+    // And back: an edit on B reaches A.
+    call(&b, &tb, "customers.save", json!({ "row": { "id": cust["id"], "full_name": "زنده", "phone": "0700444555", "address": "هرات" } }));
+    wait_for("edit on A", &|| call(&a, &ta, "customers.get", json!({ "id": cust["id"] }))["customer"]["address"] == json!("هرات"));
+    assert_eq!(call(&a, &ta, "sync.status", json!({}))["pending_groups"], json!(0));
+}
+
+/// Development aid, not a test: a local online database with one shop
+/// ("NANO Kabul", admin / admin1234) for trying the user interface.
+/// `NANO_TEST_DATABASE_URL=... cargo test -p nano-core --test supabase_e2e serve_for_manual_testing -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn serve_for_manual_testing() {
+    let sb = require_supabase!();
+    let (a, ta, _) = first_computer(&sb, "NANO Kabul");
+    call(&a.api, &ta, "bicycles.save", json!({ "row": { "brand": "NANO", "model": "City X", "frame_serial": "FR-1001", "sale_price": 52000, "warranty_months": 12, "status": "in_stock" } }));
+    call(&a.api, &ta, "sync.run", json!({}));
+    first_computer(&sb, "Bike Center Herat");
+    println!("online database: {}  key: {KEY}  signup code: {SIGNUP_CODE}", sb.url);
+    let secs = std::env::var("NANO_SERVE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
+    std::thread::sleep(std::time::Duration::from_secs(secs));
+}

@@ -111,6 +111,11 @@ impl Drop for Supabase {
 }
 
 fn serve(stream: TcpStream, db_url: &str) -> std::io::Result<()> {
+    let mut head = [0u8; 32];
+    let n = stream.peek(&mut head)?;
+    if head[..n].starts_with(b"GET /realtime/") {
+        return realtime(stream, db_url);
+    }
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -176,6 +181,46 @@ fn call(db_url: &str, path: &str, headers: &Map<String, Value>, body: &[u8]) -> 
                 _ => 500,
             };
             (status, json!({ "code": code, "message": db.message(), "details": db.detail(), "hint": db.hint() }))
+        }
+    }
+}
+
+/// Stand-in for Supabase Realtime: a Phoenix channel that forwards what
+/// `realtime.send` recorded for the joined topic as broadcasts.
+fn realtime(stream: TcpStream, db_url: &str) -> std::io::Result<()> {
+    use tungstenite::Message;
+    let mut ws = tungstenite::accept(stream).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let join: Value = match ws.read() {
+        Ok(Message::Text(t)) => serde_json::from_str(t.as_str()).unwrap_or(Value::Null),
+        _ => return Ok(()),
+    };
+    let topic = join["topic"].as_str().unwrap_or_default().to_string();
+    let channel = topic.trim_start_matches("realtime:").to_string();
+    let reply = json!({ "topic": topic, "event": "phx_reply", "ref": join["ref"], "payload": { "status": "ok", "response": {} } });
+    if ws.send(Message::text(reply.to_string())).is_err() {
+        return Ok(());
+    }
+    ws.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+    let mut db = Client::connect(db_url, NoTls).unwrap();
+    let count = |db: &mut Client| -> i64 {
+        db.query_one("SELECT count(*) FROM realtime.sent WHERE topic = $1 AND NOT private", &[&channel]).map(|r| r.get(0)).unwrap_or(0)
+    };
+    let mut seen = count(&mut db);
+    loop {
+        match ws.read() {
+            Ok(Message::Close(_)) => return Ok(()),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => return Ok(()),
+        }
+        let now = count(&mut db);
+        if now > seen {
+            seen = now;
+            let b = json!({ "topic": topic, "event": "broadcast", "ref": null,
+                "payload": { "type": "broadcast", "event": "changes", "payload": {} } });
+            if ws.send(Message::text(b.to_string())).is_err() {
+                return Ok(());
+            }
         }
     }
 }

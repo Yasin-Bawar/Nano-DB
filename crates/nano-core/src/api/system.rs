@@ -427,6 +427,8 @@ pub fn sync_status(api: &Api, conn: &Connection) -> ApiResult<Value> {
         "last_error_code": st.last_error_code,
         "shop_name": db::meta_get(conn, "shop_name")?,
         "server": server_info(conn)?,
+        // null: no listener (not connected to the online database yet).
+        "realtime": api.realtime_connected(),
     }))
 }
 

@@ -20,10 +20,15 @@
 ```powershell
 cd apps\desktop
 npm ci
+# Default online database (public values; see 03-server.md section 5)
+$env:NANO_SUPABASE_URL = "https://abcdefgh.supabase.co"
+$env:NANO_SUPABASE_KEY = "sb_publishable_..."
 npm run tauri build
 ```
 
 </div>
+
+بدون این دو متغیر هم برنامه ساخته می‌شود؛ در آن صورت آدرس و کلید در صفحه راه‌اندازی وارد می‌شوند.
 
 خروجی‌ها:
 
@@ -129,19 +134,19 @@ npm run tauri build -- --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'
 
 فایل `setup.exe` نسخه جدید را با فلش به کمپیوتر ببرید و اجرا کنید. روی نسخه قبلی نصب می‌شود و اطلاعات حفظ می‌گردد.
 
-### ترتیب به‌روزرسانی سرور و کمپیوترها
+### ترتیب به‌روزرسانی پایگاه داده آنلاین و کمپیوترها
 
-اگر نسخه جدید «نسخه پروتکل همگام‌سازی» را تغییر دهد (در یادداشت انتشار ذکر می‌شود):
+اگر نسخه جدید فایل تازه‌ای در `supabase/migrations` داشته باشد (در یادداشت انتشار ذکر می‌شود):
 
 1. اول از همه کمپیوترها همگام‌سازی و پشتیبان بگیرید.
-2. سرور را به‌روز کنید ([راهنمای سرور](03-server.md)، بخش ۸).
-3. سپس کمپیوترها را به‌روز کنید. تا وقتی کمپیوتری به‌روز نشده، همگام‌سازی آن متوقف است ولی کار و اطلاعات آن محفوظ است.
+2. فایل‌های جدید migration را در Supabase اجرا کنید ([راهنمای پایگاه داده آنلاین](03-server.md)، بخش ۲).
+3. سپس کمپیوترها را به‌روز کنید. اگر نسخه پروتکل تغییر کرده باشد، تا وقتی کمپیوتری به‌روز نشده همگام‌سازی آن متوقف است ولی کار و اطلاعات آن محفوظ است.
 
 ## ۵. ساخت خودکار با GitHub Actions
 
 در مخزن دو workflow وجود دارد:
 
-- `.github/workflows/ci.yml`: با هر push، آزمون‌های Rust (همراه با PostgreSQL واقعی) و آزمون‌ها و ساخت رابط کاربری را اجرا می‌کند.
+- `.github/workflows/ci.yml`: با هر push، آزمون‌های Rust (همراه با PostgreSQL واقعی و توابع Supabase) و آزمون‌ها و ساخت رابط کاربری را اجرا می‌کند.
 - `.github/workflows/release.yml`: با ساختن tag به شکل `v1.0.1` (یا اجرای دستی)، روی `windows-latest` فایل‌های MSI و EXE را می‌سازد و به‌صورت پیش‌نویس Release در GitHub قرار می‌دهد.
 
 برای امضای به‌روزرسانی در GitHub این Secretها را تعریف کنید:
@@ -153,5 +158,12 @@ npm run tauri build -- --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'
 | `NANO_UPDATER_PUBKEY` | کلید عمومی (اگر آن را در `tauri.conf.json` نگذاشته‌اید) |
 
 اگر این Secretها تعریف نشده باشند، فایل نصب بدون فایل‌های به‌روزرسانی ساخته می‌شود.
+
+آدرس و کلید پیش‌فرض پایگاه داده آنلاین را به‌عنوان **Variable** (نه Secret؛ این مقادیر عمومی‌اند) در **Settings ← Secrets and variables ← Actions ← Variables** تعریف کنید:
+
+| Variable | مقدار |
+|---|---|
+| `NANO_SUPABASE_URL` | آدرس پروژه، مثلاً `https://abcdefgh.supabase.co` |
+| `NANO_SUPABASE_KEY` | کلید publishable یا anon (هرگز service_role) |
 
 </div>

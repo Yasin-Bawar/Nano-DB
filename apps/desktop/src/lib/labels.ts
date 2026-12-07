@@ -138,7 +138,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "service.updated": "ویرایش سفارش سرویس",
   "sync.conflict_resolved": "حل تعارض همگام‌سازی",
   "sync.server_restore_recovered": "ارسال دوباره اطلاعات پس از بازیابی سرور",
-  "device.registered": "اتصال به سرور مرکزی",
+  "device.registered": "اتصال به پایگاه داده آنلاین",
   "backup.created": "تهیه نسخه پشتیبان",
   "backup.restored": "بازیابی نسخه پشتیبان",
   "setup.store_created": "راه‌اندازی فروشگاه",

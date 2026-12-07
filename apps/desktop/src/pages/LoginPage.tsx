@@ -36,7 +36,7 @@ export default function LoginPage({ status }: { status: AppStatus }) {
         <div>
           <h1 className="text-4xl font-bold leading-[1.6]">سیستم مدیریت فروش و خدمات بایسکل‌های برقی</h1>
           <p className="mt-4 max-w-md leading-8 text-slate-300">
-            فروش، گدام، بتری، گرانتی، پرداخت‌ها و ترمیم — حتی بدون انترنت. اطلاعات بعد از اتصال با سرور مرکزی همگام می‌شود.
+            فروش، گدام، بتری، گرانتی، پرداخت‌ها و ترمیم — حتی بدون انترنت. وقتی انترنت وصل است، اطلاعات در چند ثانیه با کمپیوترهای دیگر فروشگاه همگام می‌شود.
           </p>
         </div>
         <div className="text-sm text-slate-400">

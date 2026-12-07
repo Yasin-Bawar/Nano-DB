@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage, rpc } from "./api";
+import { errorMessage, onDataChanged, rpc } from "./api";
 
 /** Load data from a NANO core method and reload on demand. */
 export function useRpc<T>(method: string, params: Record<string, unknown> = {}, enabled = true) {
@@ -9,10 +9,10 @@ export function useRpc<T>(method: string, params: Record<string, unknown> = {}, 
   const key = JSON.stringify(params);
   const seq = useRef(0);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (silent = false) => {
     if (!enabled) return;
     const my = ++seq.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const result = await rpc<T>(method, JSON.parse(key));
       if (my === seq.current) {
@@ -29,6 +29,9 @@ export function useRpc<T>(method: string, params: Record<string, unknown> = {}, 
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Changes downloaded from other computers appear without a manual refresh.
+  useEffect(() => onDataChanged(() => reload(true)), [reload]);
 
   return { data, error, loading, reload, setData };
 }

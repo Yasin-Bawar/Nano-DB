@@ -51,7 +51,9 @@ fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "./nano-dev-data".into()));
     std::fs::create_dir_all(&dir).unwrap();
     let secrets = Arc::new(FileStore { dir: dir.join("secrets") });
-    let api = Api::open(&dir, secrets, supabase_factory()).expect("open database");
+    let api = Arc::new(Api::open(&dir, secrets, supabase_factory()).expect("open database"));
+    let bg = api.clone();
+    std::thread::spawn(move || nano_core::worker::run(move || Some(bg.clone()), |_, _| {}));
     let listener = TcpListener::bind("127.0.0.1:1421").unwrap();
     eprintln!("NANO dev bridge on http://127.0.0.1:1421 (data: {})", dir.display());
     for stream in listener.incoming().flatten() {

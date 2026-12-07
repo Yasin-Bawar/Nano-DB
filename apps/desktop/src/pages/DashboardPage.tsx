@@ -85,7 +85,7 @@ export default function DashboardPage() {
       )}
       {d.sync && (
         <p className="text-xs text-slate-400">
-          {d.sync.device.registered ? `آخرین همگام‌سازی با سرور: ${relativeTime(d.sync.last_sync_at)}` : "این کمپیوتر هنوز به سرور مرکزی وصل نشده است؛ همه اطلاعات به صورت محلی و رمزگذاری‌شده ذخیره می‌شود."}
+          {d.sync.device.registered ? `آخرین همگام‌سازی: ${relativeTime(d.sync.last_sync_at)}` : "این کمپیوتر هنوز به پایگاه داده آنلاین وصل نشده است؛ همه اطلاعات به صورت محلی و رمزگذاری‌شده ذخیره می‌شود."}
         </p>
       )}
     </div>

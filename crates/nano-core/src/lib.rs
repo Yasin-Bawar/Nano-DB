@@ -14,8 +14,10 @@ pub mod db;
 pub mod error;
 pub mod keystore;
 pub mod session;
+pub mod realtime;
 pub mod sync;
 pub mod util;
+pub mod worker;
 pub mod writer;
 
 pub use api::Api;
