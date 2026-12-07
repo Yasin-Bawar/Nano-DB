@@ -188,6 +188,11 @@ pub fn validate_row(entity_name: &str, row: &Value) -> Result<(), ValidationErro
             if !v.str("password_hash").unwrap_or_default().starts_with("$argon2") {
                 return Err(ValidationError::new("password_hash", "رمز عبور باید هش شده باشد"));
             }
+            if let Some(b) = v.str("password_bcrypt").filter(|s| !s.is_empty()) {
+                if !b.starts_with("$2a$") || b.len() != 60 {
+                    return Err(ValidationError::new("password_bcrypt", "رمز عبور باید هش شده باشد"));
+                }
+            }
             v.phone("phone", "شماره تماس", false)?;
             if let Some(p) = v.str("permissions").filter(|s| !s.is_empty()) {
                 if serde_json::from_str::<Vec<String>>(p).is_err() {

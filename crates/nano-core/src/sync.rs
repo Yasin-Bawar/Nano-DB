@@ -1,6 +1,6 @@
 //! Offline-first synchronization engine.
 //!
-//! 1. Check connectivity (`/health`).
+//! 1. Check connectivity (`nano_health`).
 //! 2. Push pending local change groups (outbox) to the server.
 //! 3. The server validates each group and applies it atomically, or reports a
 //!    conflict / rejection. Conflicts are stored locally with both copies;
@@ -29,19 +29,74 @@ use crate::writer::Writer;
 pub const PUSH_GROUP_LIMIT: i64 = 100;
 pub const PULL_PAGE: u32 = 500;
 
-/// Network access to the cloud API.
+/// Network access to the online database.
 pub trait Transport: Send + Sync {
     fn health(&self) -> ApiResult<HealthResponse>;
+    fn list_shops(&self) -> ApiResult<Vec<ShopInfo>>;
     fn register(&self, req: &RegisterRequest) -> ApiResult<RegisterResponse>;
     fn push(&self, req: &PushRequest) -> ApiResult<PushResponse>;
     fn pull(&self, cursor: i64, limit: u32) -> ApiResult<PullResponse>;
 }
 
-pub type TransportFactory = Box<dyn Fn(&str, Option<String>) -> ApiResult<Box<dyn Transport>> + Send + Sync>;
+/// Where the online database is: the Supabase project URL and its public
+/// (anon / publishable) API key. Neither is a secret: the key only allows
+/// calling the `nano_*` functions, which check each computer's device key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub url: String,
+    pub api_key: String,
+}
 
-/// The production transport: HTTPS to the NANO server.
-pub fn http_factory() -> TransportFactory {
-    Box::new(|url, token| Ok(Box::new(HttpTransport::new(url, token)?) as Box<dyn Transport>))
+/// Built into the application at compile time (`NANO_SUPABASE_URL`,
+/// `NANO_SUPABASE_KEY`), so the shop does not have to type them.
+pub fn builtin_endpoint() -> Option<Endpoint> {
+    let url = option_env!("NANO_SUPABASE_URL").unwrap_or("").trim();
+    let key = option_env!("NANO_SUPABASE_KEY").unwrap_or("").trim();
+    (!url.is_empty() && !key.is_empty()).then(|| Endpoint { url: url.into(), api_key: key.into() })
+}
+
+impl Endpoint {
+    /// Validate user-supplied settings. The secret (service_role) key gives
+    /// full access to the database and must never be stored in the app.
+    pub fn new(url: &str, api_key: &str) -> ApiResult<Endpoint> {
+        let url = normalize_server_url(url)?;
+        let key = api_key.trim();
+        if key.is_empty() {
+            return Err(ApiError::validation("api_key", "کلید عمومی (anon / publishable) پروژه را وارد کنید"));
+        }
+        if is_secret_key(key) {
+            return Err(ApiError::validation(
+                "api_key",
+                "این کلید محرمانه (service_role / secret) است و نباید در برنامه استفاده شود. کلید anon یا publishable را وارد کنید.",
+            ));
+        }
+        Ok(Endpoint { url, api_key: key.to_string() })
+    }
+}
+
+/// Secret Supabase keys: new-style `sb_secret_...`, or a legacy JWT with the
+/// `service_role` role.
+pub fn is_secret_key(key: &str) -> bool {
+    use base64::Engine;
+    if key.starts_with("sb_secret_") {
+        return true;
+    }
+    let mut parts = key.split('.');
+    if let (Some(_), Some(payload), Some(_)) = (parts.next(), parts.next(), parts.next()) {
+        if let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                return v.get("role").and_then(Value::as_str) == Some("service_role");
+            }
+        }
+    }
+    false
+}
+
+pub type TransportFactory = Box<dyn Fn(&Endpoint, Option<String>) -> ApiResult<Box<dyn Transport>> + Send + Sync>;
+
+/// The production transport: HTTPS to the Supabase project.
+pub fn supabase_factory() -> TransportFactory {
+    Box::new(|ep, token| Ok(Box::new(SupabaseTransport::new(ep, token)?) as Box<dyn Transport>))
 }
 
 /// Validate and normalise a server URL. HTTPS is required except for a
@@ -59,69 +114,117 @@ pub fn normalize_server_url(url: &str) -> ApiResult<String> {
     Err(ApiError::validation("server_url", "آدرس سرور باید با https:// شروع شود"))
 }
 
-pub struct HttpTransport {
-    base: String,
+/// Calls the `public.nano_*` functions through the Supabase Data API
+/// (`POST {project}/rest/v1/rpc/<function>`).
+pub struct SupabaseTransport {
+    rpc_base: String,
+    api_key: String,
     token: Option<String>,
     client: reqwest::blocking::Client,
 }
 
-impl HttpTransport {
-    pub fn new(base_url: &str, token: Option<String>) -> ApiResult<Self> {
-        let base = normalize_server_url(base_url)?;
-        let client = reqwest::blocking::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
-            .user_agent(concat!("NANO-Desktop/", env!("CARGO_PKG_VERSION")))
-            .https_only(base.starts_with("https://"))
-            .build()
-            .map_err(|e| ApiError::internal(format!("http client: {e}")))?;
-        Ok(Self { base, token, client })
+/// Error body of the Supabase Data API (PostgREST).
+#[derive(serde::Deserialize)]
+struct RestError {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// `{"ok": false, "code": ..., "message": ...}` returned by nano_join / nano_create_shop.
+#[derive(serde::Deserialize)]
+struct Refusal {
+    ok: bool,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+impl SupabaseTransport {
+    pub fn new(ep: &Endpoint, token: Option<String>) -> ApiResult<Self> {
+        let base = normalize_server_url(&ep.url)?;
+        // A project URL gets the Data API path; a URL that already has a path
+        // (a self-hosted PostgREST, tests) is used as given.
+        let has_path = base.splitn(4, '/').nth(3).is_some_and(|p| !p.is_empty());
+        let rpc_base = if has_path { format!("{base}/rpc") } else { format!("{base}/rest/v1/rpc") };
+        Self::with_rpc_base(rpc_base, ep.api_key.clone(), token)
     }
 
-    fn handle<T: serde::de::DeserializeOwned>(&self, res: reqwest::Result<reqwest::blocking::Response>) -> ApiResult<T> {
-        let res = res.map_err(|e| ApiError::network(format!("اتصال به سرور برقرار نشد: {e}")))?;
+    pub fn with_rpc_base(rpc_base: String, api_key: String, token: Option<String>) -> ApiResult<Self> {
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(90))
+            .user_agent(concat!("NANO-Desktop/", env!("CARGO_PKG_VERSION")))
+            .https_only(rpc_base.starts_with("https://"))
+            .build()
+            .map_err(|e| ApiError::internal(format!("http client: {e}")))?;
+        Ok(Self { rpc_base, api_key, token, client })
+    }
+
+    fn call<T: serde::de::DeserializeOwned>(&self, function: &str, body: Value, timeout: Option<Duration>) -> ApiResult<T> {
+        let mut rb = self
+            .client
+            .post(format!("{}/{function}", self.rpc_base))
+            .header("apikey", &self.api_key)
+            .json(&json!({ "body": body }));
+        // Legacy anon keys are JWTs and also go in Authorization; new
+        // publishable keys must not.
+        if self.api_key.starts_with("eyJ") {
+            rb = rb.bearer_auth(&self.api_key);
+        }
+        if let Some(t) = &self.token {
+            rb = rb.header("x-nano-device-token", t);
+        }
+        if let Some(t) = timeout {
+            rb = rb.timeout(t);
+        }
+        let res = rb.send().map_err(|e| ApiError::network(format!("اتصال به سرور برقرار نشد: {e}")))?;
         let status = res.status();
         if status.is_success() {
             return res.json::<T>().map_err(|e| ApiError::network(format!("پاسخ نامعتبر از سرور: {e}")));
         }
-        let body: Option<ApiErrorBody> = res.json().ok();
-        let message = body.map(|b| b.message).unwrap_or_else(|| format!("خطای سرور ({status})"));
+        let body: Option<RestError> = res.json().ok();
+        let message = body.and_then(|b| b.message).unwrap_or_else(|| format!("خطای سرور ({status})"));
         Err(match status.as_u16() {
             401 => ApiError::new("DEVICE_UNAUTHORIZED", message),
             403 => ApiError::new("FORBIDDEN", message),
-            409 => ApiError::business(message),
+            404 if message.starts_with("Could not find the function") => {
+                ApiError::new("SERVER_NOT_READY", "پایگاه داده آنلاین هنوز آماده نشده است (فایل‌های supabase/migrations اجرا نشده‌اند).")
+            }
+            404 | 409 => ApiError::business(message),
             400 | 422 => ApiError::bad_request(message),
             _ => ApiError::network(message),
         })
     }
-
-    fn auth(&self, rb: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
-        match &self.token {
-            Some(t) => rb.bearer_auth(t),
-            None => rb,
-        }
-    }
 }
 
-impl Transport for HttpTransport {
+impl Transport for SupabaseTransport {
     fn health(&self) -> ApiResult<HealthResponse> {
-        let r = self.client.get(format!("{}/api/v1/health", self.base)).timeout(Duration::from_secs(8)).send();
-        self.handle(r)
+        self.call("nano_health", json!({}), Some(Duration::from_secs(10)))
+    }
+    fn list_shops(&self) -> ApiResult<Vec<ShopInfo>> {
+        self.call("nano_shops", json!({}), Some(Duration::from_secs(20)))
     }
     fn register(&self, req: &RegisterRequest) -> ApiResult<RegisterResponse> {
-        let r = self.client.post(format!("{}/api/v1/devices/register", self.base)).json(req).send();
-        self.handle(r)
+        let function = if req.shop_id.is_some() { "nano_join" } else { "nano_create_shop" };
+        let v: Value = self.call(function, serde_json::to_value(req)?, None)?;
+        if let Ok(r) = serde_json::from_value::<Refusal>(v.clone()) {
+            if !r.ok {
+                let message = r.message.unwrap_or_else(|| "درخواست رد شد".into());
+                return Err(match r.code.as_deref() {
+                    Some("UNAUTHORIZED") => ApiError::new("DEVICE_UNAUTHORIZED", message),
+                    Some("TOO_MANY") => ApiError::new("TOO_MANY_ATTEMPTS", message),
+                    _ => ApiError::business(message),
+                });
+            }
+        }
+        serde_json::from_value(v).map_err(|e| ApiError::network(format!("پاسخ نامعتبر از سرور: {e}")))
     }
     fn push(&self, req: &PushRequest) -> ApiResult<PushResponse> {
-        let r = self.auth(self.client.post(format!("{}/api/v1/sync/push", self.base))).json(req).send();
-        self.handle(r)
+        self.call("nano_push", serde_json::to_value(req)?, None)
     }
     fn pull(&self, cursor: i64, limit: u32) -> ApiResult<PullResponse> {
-        let r = self
-            .auth(self.client.get(format!("{}/api/v1/sync/pull", self.base)))
-            .query(&[("cursor", cursor.to_string()), ("limit", limit.to_string())])
-            .send();
-        self.handle(r)
+        self.call("nano_pull", json!({ "cursor": cursor, "limit": limit }), None)
     }
 }
 
@@ -353,6 +456,18 @@ pub fn apply_pull(conn: &Connection, resp: &PullResponse, report: &mut SyncRepor
     Ok(())
 }
 
+/// Keep the shop's identity and notification channel announced by the server.
+fn remember_shop(conn: &Connection, resp: &PullResponse) -> ApiResult<()> {
+    for (key, value) in [("shop_id", &resp.shop_id), ("shop_name", &resp.shop_name), ("realtime_topic", &resp.realtime_topic)] {
+        if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
+            if db::meta_get(conn, key)?.as_deref() != Some(v) {
+                db::meta_set(conn, key, Some(v))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn server_restored_error() -> ApiError {
     ApiError::new(
         "SERVER_RESTORED",
@@ -504,7 +619,7 @@ pub fn run(conn: &Mutex<Connection>, transport: &dyn Transport, device_id: &str)
             return Err(server_restored_error());
         }
     }
-    // Fallback when the operator did not run `nano-server mark-restored`.
+    // Fallback when the operator did not run `select nano.mark_restored()`.
     if cursor > 0 && probe.latest_seq.is_some_and(|latest| latest < cursor) {
         return Err(server_restored_error());
     }
@@ -535,6 +650,7 @@ pub fn run(conn: &Mutex<Connection>, transport: &dyn Transport, device_id: &str)
         let resp = transport.pull(cursor, PULL_PAGE)?;
         let c = conn.lock().unwrap();
         apply_pull(&c, &resp, &mut report)?;
+        remember_shop(&c, &resp)?;
         if !resp.has_more || resp.next_cursor <= cursor {
             break;
         }
@@ -558,7 +674,16 @@ pub fn list_conflicts(conn: &Connection, include_resolved: bool) -> ApiResult<Ve
     for r in rows.iter_mut() {
         for k in ["local_rows", "server_rows"] {
             if let Some(Value::String(s)) = r.get(k) {
-                let parsed: Value = serde_json::from_str(s).unwrap_or(Value::Null);
+                let mut parsed: Value = serde_json::from_str(s).unwrap_or(Value::Null);
+                // Password hashes never leave the core, not even in conflicts.
+                if let Some(list) = parsed.as_array_mut() {
+                    for item in list {
+                        if let Some(row) = item.get_mut("row").and_then(Value::as_object_mut) {
+                            row.remove("password_hash");
+                            row.remove("password_bcrypt");
+                        }
+                    }
+                }
                 r[k] = parsed;
             }
         }

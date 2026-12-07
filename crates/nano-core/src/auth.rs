@@ -18,6 +18,29 @@ pub fn hash_password(password: &str) -> ApiResult<String> {
         .map_err(|e| ApiError::internal(format!("hash: {e}")))
 }
 
+/// bcrypt copy of a password, in the `$2a$` format PostgreSQL's pgcrypto
+/// understands, so the online database can check an administrator's password
+/// when a new computer joins the shop.
+pub fn hash_password_bcrypt(password: &str) -> ApiResult<String> {
+    bcrypt::hash_with_result(password, 10)
+        .map(|h| h.format_for_version(bcrypt::Version::TwoA))
+        .map_err(|e| ApiError::internal(format!("bcrypt: {e}")))
+}
+
+/// Both stored forms of a new password: (Argon2id for local sign-in, bcrypt
+/// for the online database).
+pub fn password_fields(password: &str) -> ApiResult<(String, String)> {
+    Ok((hash_password(password)?, hash_password_bcrypt(password)?))
+}
+
+/// Put both password hashes into a row being written.
+pub fn insert_password(m: &mut serde_json::Map<String, serde_json::Value>, password: &str) -> ApiResult<()> {
+    let (argon, bcrypt) = password_fields(password)?;
+    m.insert("password_hash".into(), serde_json::Value::String(argon));
+    m.insert("password_bcrypt".into(), serde_json::Value::String(bcrypt));
+    Ok(())
+}
+
 pub fn verify_password(password: &str, hash: &str) -> bool {
     match PasswordHash::new(hash) {
         Ok(parsed) => Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok(),
@@ -87,6 +110,9 @@ mod tests {
     #[test]
     fn hash_and_verify() {
         let h = hash_password("secret123").unwrap();
+        let b = hash_password_bcrypt("secret123").unwrap();
+        assert!(b.starts_with("$2a$10$") && b.len() == 60, "{b}");
+        assert!(bcrypt::verify("secret123", &b).unwrap());
         assert!(h.starts_with("$argon2id$"));
         assert!(verify_password("secret123", &h));
         assert!(!verify_password("secret124", &h));

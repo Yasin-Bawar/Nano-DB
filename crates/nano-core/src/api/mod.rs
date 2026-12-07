@@ -187,6 +187,8 @@ impl Api {
         // Methods that perform network I/O manage the database lock themselves.
         match method {
             "setup.join_store" => return system::join_store(self, params),
+            "setup.create_store" => return system::create_store(self, params),
+            "setup.list_shops" => return system::list_shops(self, params),
             "device.register" => {
                 let ctx = { let c = self.conn.lock().unwrap(); self.context(&c, token, true)? };
                 return system::register_device(self, &ctx, params);
@@ -210,7 +212,6 @@ impl Api {
         // Public methods.
         match method {
             "app.status" => return system::app_status(self, &conn),
-            "setup.create_store" => return system::create_store(self, &conn, params),
             "auth.login" => return users::login(self, &conn, params),
             _ => {}
         }

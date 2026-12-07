@@ -5,7 +5,7 @@ use nano_shared::sync::{GroupStatus, ServerRow};
 use serde_json::json;
 
 fn register(app: &TestApp) {
-    app.call("device.register", json!({ "server_url": "https://nano.example.com", "bootstrap_token": "x" }));
+    app.call("device.register", json!({ "server_url": "https://nano.example.com", "api_key": "sb_publishable_test", "signup_code": "x" }));
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn unregistered_device_cannot_sync() {
 #[test]
 fn https_required() {
     let app = TestApp::new();
-    let err = app.call_as(&app.admin, "device.register", json!({ "server_url": "http://nano.example.com" })).unwrap_err();
+    let err = app.call_as(&app.admin, "device.register", json!({ "server_url": "http://nano.example.com", "api_key": "sb_publishable_test", "signup_code": "x" })).unwrap_err();
     assert_eq!(err.code, "VALIDATION");
 }
 
@@ -167,4 +167,30 @@ fn groups_sharing_a_row_are_pushed_together() {
     drop(pushes);
     let st = app.call("sync.status", json!({}));
     assert_eq!(st["pending_groups"], json!(0), "{st}");
+}
+
+#[test]
+fn secret_supabase_keys_are_refused() {
+    let app = TestApp::new();
+    for key in ["sb_secret_abc", "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.x"] {
+        let err = app
+            .call_as(&app.admin, "device.register", json!({ "server_url": "https://x.supabase.co", "api_key": key, "signup_code": "x" }))
+            .unwrap_err();
+        assert_eq!(err.code, "VALIDATION", "{key}");
+    }
+}
+
+#[test]
+fn shops_listed_and_new_shop_registered_with_store_name() {
+    let app = TestApp::new();
+    let shops = app.call_as(&app.admin, "setup.list_shops", json!({ "server_url": "https://x.supabase.co", "api_key": "sb_publishable_test" })).unwrap();
+    assert_eq!(shops[0]["name"], json!("NANO Kabul"));
+    register(&app);
+    let req = app.server.registers.lock().unwrap()[0].clone();
+    assert_eq!(req.shop_name.as_deref(), Some("NANO Kabul"));
+    assert_eq!(req.signup_code.as_deref(), Some("x"));
+    assert!(req.shop_id.is_none());
+    let status = app.call("app.status", json!({}));
+    assert_eq!(status["server"]["shop_id"], json!("22222222-2222-4222-8222-222222222222"));
+    assert_eq!(status["server"]["url"], json!("https://nano.example.com"));
 }

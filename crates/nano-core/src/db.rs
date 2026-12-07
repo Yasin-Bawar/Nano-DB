@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::error::{ApiError, ApiResult};
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Open (or create) the encrypted database. `key_hex` is a 256-bit raw key.
 pub fn open(path: &Path, key_hex: &str) -> ApiResult<Connection> {
@@ -159,6 +159,16 @@ pub fn migrate(conn: &Connection) -> ApiResult<()> {
             "INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
             params![crate::util::now_ts()],
         )?;
+        tx.commit()?;
+    }
+    if current < 2 {
+        // v2: bcrypt copy of passwords for the online database.
+        let tx = conn.unchecked_transaction()?;
+        let has: i64 = tx.query_row("SELECT count(*) FROM pragma_table_info('users') WHERE name = 'password_bcrypt'", [], |r| r.get(0))?;
+        if has == 0 {
+            tx.execute_batch("ALTER TABLE users ADD COLUMN password_bcrypt TEXT;")?;
+        }
+        tx.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?1)", params![crate::util::now_ts()])?;
         tx.commit()?;
     }
     Ok(())

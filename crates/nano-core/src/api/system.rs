@@ -1,5 +1,5 @@
-//! Device identity, first-run setup, registration with the cloud server and
-//! synchronization control.
+//! Device identity, first-run setup, registration with the online database
+//! (Supabase) and synchronization control.
 
 use nano_shared::sync::RegisterRequest;
 use nano_shared::Permission;
@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::{p, settings, Api};
-use crate::auth::{check_password_policy, hash_password};
+use crate::auth::{check_password_policy, password_fields};
 use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::keystore::DEVICE_TOKEN;
 use crate::session::Ctx;
-use crate::sync::{self, normalize_server_url};
+use crate::sync::{self, Endpoint};
 use crate::util::{new_id, now_ts};
 use crate::writer::Writer;
 
@@ -60,7 +60,62 @@ pub fn app_status(_api: &Api, conn: &Connection) -> ApiResult<Value> {
         "store_name": settings::get_setting(conn, "store_name")?.unwrap_or_else(|| "NANO".into()),
         "version": env!("CARGO_PKG_VERSION"),
         "schema_version": db::schema_version(conn)?,
+        "server": server_info(conn)?,
     }))
+}
+
+/// The online database this computer uses: its saved settings, otherwise the
+/// one built into the application.
+pub(crate) fn endpoint(conn: &Connection) -> ApiResult<Option<Endpoint>> {
+    let url: Option<String> = conn.query_row("SELECT server_url FROM device", [], |r| r.get(0))?;
+    let key = db::meta_get(conn, "api_key")?;
+    Ok(match (url.filter(|u| !u.is_empty()), key.filter(|k| !k.is_empty())) {
+        (Some(url), Some(api_key)) => Some(Endpoint { url, api_key }),
+        _ => sync::builtin_endpoint(),
+    })
+}
+
+fn server_info(conn: &Connection) -> ApiResult<Value> {
+    let ep = endpoint(conn)?;
+    Ok(json!({
+        "configured": ep.is_some(),
+        "builtin": sync::builtin_endpoint().is_some(),
+        "url": ep.map(|e| e.url),
+        "shop_id": db::meta_get(conn, "shop_id")?,
+        "shop_name": db::meta_get(conn, "shop_name")?,
+    }))
+}
+
+/// Online database settings typed in a form (advanced), else saved/built-in.
+#[derive(Deserialize, Default)]
+struct ServerParams {
+    #[serde(default)]
+    server_url: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
+fn resolve_endpoint(api: &Api, sp: &ServerParams) -> ApiResult<Endpoint> {
+    let url = sp.server_url.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let key = sp.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    match (url, key) {
+        (Some(u), Some(k)) => Endpoint::new(u, k),
+        (Some(_), None) | (None, Some(_)) => Err(ApiError::validation("api_key", "آدرس پروژه و کلید عمومی هر دو لازم است")),
+        (None, None) => {
+            let conn = api.conn.lock().unwrap();
+            endpoint(&conn)?.ok_or_else(|| {
+                ApiError::new("SERVER_NOT_CONFIGURED", "آدرس پایگاه داده آنلاین تنظیم نشده است. در «تنظیمات سرور» آدرس پروژه Supabase و کلید عمومی آن را وارد کنید.")
+            })
+        }
+    }
+}
+
+/// Shops in the online database that a new computer can join.
+pub fn list_shops(api: &Api, params: Value) -> ApiResult<Value> {
+    let sp: ServerParams = p(params)?;
+    let ep = resolve_endpoint(api, &sp)?;
+    let transport = (api.transport)(&ep, None)?;
+    Ok(json!(transport.list_shops()?))
 }
 
 #[derive(Deserialize)]
@@ -74,13 +129,51 @@ struct CreateStore {
     admin_username: String,
     admin_full_name: String,
     admin_password: String,
+    /// Also register the shop in the online database right away.
+    #[serde(default)]
+    online: Option<CreateOnline>,
+}
+
+#[derive(Deserialize)]
+struct CreateOnline {
+    signup_code: String,
+    #[serde(default)]
+    city: Option<String>,
+    #[serde(flatten)]
+    server: ServerParams,
 }
 
 /// First run on the first computer: create the administrator and store
 /// settings locally. The data is queued for upload once the computer is
-/// connected to the cloud server.
-pub fn create_store(api: &Api, conn: &Connection, params: Value) -> ApiResult<Value> {
+/// connected to the online database (optionally right away).
+pub fn create_store(api: &Api, params: Value) -> ApiResult<Value> {
     let a: CreateStore = p(params)?;
+    {
+        let conn = api.conn.lock().unwrap();
+        create_store_local(api, &conn, &a)?;
+    }
+    let Some(online) = a.online else { return Ok(json!({ "ok": true })) };
+    // The shop works offline either way; a failed online registration can be
+    // repeated later from the synchronization page.
+    let result = resolve_endpoint(api, &online.server).and_then(|ep| {
+        let req = RegisterRequest {
+            device_name: a.device_name.trim().into(),
+            device_id: api.device_id.clone(),
+            signup_code: Some(online.signup_code.trim().into()),
+            shop_name: Some(a.store_name.trim().into()),
+            city: online.city.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()),
+            ..Default::default()
+        };
+        do_register(api, &ep, req)?;
+        sync_now(api, None)
+    });
+    match result {
+        Ok(report) => Ok(json!({ "ok": true, "online": true, "sync": report })),
+        Err(e) => Ok(json!({ "ok": true, "online": false, "online_error": e.message, "online_error_code": e.code })),
+    }
+}
+
+fn create_store_local(api: &Api, conn: &Connection, a: &CreateStore) -> ApiResult<()> {
     if users_exist(conn)? {
         return Err(ApiError::business("فروشگاه قبلاً راه‌اندازی شده است"));
     }
@@ -88,11 +181,13 @@ pub fn create_store(api: &Api, conn: &Connection, params: Value) -> ApiResult<Va
     let ctx = Ctx::system(&api.device_id);
     let tx = conn.unchecked_transaction()?;
     let w = Writer::new(&tx, &ctx);
+    let (argon, bcrypt) = password_fields(&a.admin_password)?;
     let mut user = Map::new();
     user.insert("username".into(), json!(a.admin_username.trim().to_lowercase()));
     user.insert("full_name".into(), json!(a.admin_full_name.trim()));
     user.insert("role".into(), json!("admin"));
-    user.insert("password_hash".into(), json!(hash_password(&a.admin_password)?));
+    user.insert("password_hash".into(), json!(argon));
+    user.insert("password_bcrypt".into(), json!(bcrypt));
     user.insert("active".into(), json!(true));
     user.insert("must_change_password".into(), json!(false));
     let user = w.create("users", user)?;
@@ -106,19 +201,21 @@ pub fn create_store(api: &Api, conn: &Connection, params: Value) -> ApiResult<Va
     }
     w.audit("setup.store_created", "users", user["id"].as_str().unwrap_or_default(), json!({ "store": a.store_name }))?;
     tx.commit()?;
-    Ok(json!({ "ok": true }))
+    Ok(())
 }
 
 #[derive(Deserialize)]
 struct JoinStore {
-    server_url: String,
+    shop_id: String,
     device_name: String,
     admin_username: String,
     admin_password: String,
+    #[serde(flatten)]
+    server: ServerParams,
 }
 
-/// First run on an additional computer: register with the server using an
-/// administrator's credentials and download all store data.
+/// First run on an additional computer: connect to a shop of the online
+/// database with an administrator's credentials and download all its data.
 pub fn join_store(api: &Api, params: Value) -> ApiResult<Value> {
     let a: JoinStore = p(params)?;
     {
@@ -131,15 +228,16 @@ pub fn join_store(api: &Api, params: Value) -> ApiResult<Value> {
             conn.execute("UPDATE device SET name = ?1", [name])?;
         }
     }
+    let ep = resolve_endpoint(api, &a.server)?;
     let req = RegisterRequest {
         device_name: a.device_name.trim().into(),
         device_id: api.device_id.clone(),
-        bootstrap_token: None,
+        shop_id: Some(a.shop_id.trim().into()),
         admin_username: Some(a.admin_username.trim().to_lowercase()),
         admin_password: Some(a.admin_password),
-        requested_code: None,
+        ..Default::default()
     };
-    do_register(api, &a.server_url, req)?;
+    do_register(api, &ep, req)?;
     let report = sync_now(api, None)?;
     let conn = api.conn.lock().unwrap();
     if !users_exist(&conn)? {
@@ -150,45 +248,72 @@ pub fn join_store(api: &Api, params: Value) -> ApiResult<Value> {
 
 #[derive(Deserialize)]
 struct RegisterParams {
-    server_url: String,
+    /// Existing shop (with administrator credentials) ...
     #[serde(default)]
-    bootstrap_token: Option<String>,
+    shop_id: Option<String>,
     #[serde(default)]
     admin_username: Option<String>,
     #[serde(default)]
     admin_password: Option<String>,
+    /// ... or register this computer's shop as a new online shop.
+    #[serde(default)]
+    signup_code: Option<String>,
+    #[serde(default)]
+    city: Option<String>,
+    #[serde(flatten)]
+    server: ServerParams,
 }
 
-/// Connect an already configured computer to the cloud server.
+/// Connect an already configured computer to the online database.
 pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     ctx.require(Permission::SettingsManage)?;
     let a: RegisterParams = p(params)?;
-    let (name, code, has_documents) = {
+    let ep = resolve_endpoint(api, &a.server)?;
+    let (name, code, has_documents, store_name) = {
         let conn = api.conn.lock().unwrap();
         let (name, code): (String, String) = conn.query_row("SELECT name, code FROM device", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let docs = db::scalar_i64(&conn, "SELECT count(*) FROM counters", &[])? > 0;
-        (name, code, docs)
+        let store = settings::get_setting(&conn, "store_name")?.unwrap_or_else(|| "NANO".into());
+        (name, code, docs, store)
     };
-    let req = RegisterRequest {
-        device_name: name,
-        device_id: api.device_id.clone(),
-        bootstrap_token: a.bootstrap_token.filter(|s| !s.trim().is_empty()),
-        admin_username: a.admin_username.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()),
-        admin_password: a.admin_password.filter(|s| !s.is_empty()),
-        requested_code: has_documents.then_some(code),
+    let shop_id = a.shop_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let req = match shop_id {
+        Some(shop_id) => RegisterRequest {
+            device_name: name,
+            device_id: api.device_id.clone(),
+            shop_id: Some(shop_id),
+            admin_username: a.admin_username.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()),
+            admin_password: a.admin_password.filter(|s| !s.is_empty()),
+            requested_code: has_documents.then_some(code),
+            ..Default::default()
+        },
+        None => RegisterRequest {
+            device_name: name,
+            device_id: api.device_id.clone(),
+            signup_code: Some(a.signup_code.unwrap_or_default().trim().to_string()).filter(|s| !s.is_empty()),
+            shop_name: Some(store_name),
+            city: a.city.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()),
+            requested_code: has_documents.then_some(code),
+            ..Default::default()
+        },
     };
-    do_register(api, &a.server_url, req)?;
+    if req.shop_id.is_none() && req.signup_code.is_none() {
+        return Err(ApiError::validation("signup_code", "کد ثبت فروشگاه را وارد کنید"));
+    }
+    if req.shop_id.is_some() && (req.admin_username.is_none() || req.admin_password.is_none()) {
+        return Err(ApiError::validation("admin_password", "نام کاربری و رمز عبور مدیر لازم است"));
+    }
+    do_register(api, &ep, req)?;
     {
         let conn = api.conn.lock().unwrap();
-        crate::writer::audit_standalone(&conn, ctx, "device.registered", json!({ "server": a.server_url }))?;
+        crate::writer::audit_standalone(&conn, ctx, "device.registered", json!({ "server": ep.url }))?;
     }
     let report = sync_now(api, Some(ctx));
     Ok(json!({ "ok": true, "sync": report.ok() }))
 }
 
-fn do_register(api: &Api, server_url: &str, req: RegisterRequest) -> ApiResult<()> {
-    let url = normalize_server_url(server_url)?;
-    let transport = (api.transport)(&url, None)?;
+fn do_register(api: &Api, ep: &Endpoint, req: RegisterRequest) -> ApiResult<()> {
+    let transport = (api.transport)(ep, None)?;
     transport.health()?;
     let resp = transport.register(&req)?;
     if resp.device_id != api.device_id {
@@ -196,11 +321,35 @@ fn do_register(api: &Api, server_url: &str, req: RegisterRequest) -> ApiResult<(
     }
     api.secrets.set(DEVICE_TOKEN, &resp.device_token)?;
     let conn = api.conn.lock().unwrap();
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "UPDATE device SET registered = 1, server_url = ?1, code = ?2",
-        params![url, resp.device_code],
+        params![ep.url, resp.device_code],
     )?;
+    db::meta_set(&tx, "api_key", Some(&ep.api_key))?;
+    if let Some(id) = &resp.shop_id {
+        // A different shop than before: start downloading from the beginning.
+        if db::meta_get(&tx, "shop_id")?.as_deref() != Some(id.as_str()) {
+            for key in ["pull_cursor", "server_epoch", "realtime_topic"] {
+                db::meta_set(&tx, key, None)?;
+            }
+        }
+        db::meta_set(&tx, "shop_id", Some(id))?;
+    }
+    if let Some(name) = &resp.shop_name {
+        db::meta_set(&tx, "shop_name", Some(name))?;
+    }
+    tx.commit()?;
     Ok(())
+}
+
+fn registered_endpoint(api: &Api) -> ApiResult<Endpoint> {
+    let conn = api.conn.lock().unwrap();
+    let registered = db::scalar_i64(&conn, "SELECT registered FROM device", &[])? == 1;
+    match endpoint(&conn)? {
+        Some(ep) if registered => Ok(ep),
+        _ => Err(ApiError::business("این کمپیوتر هنوز به پایگاه داده آنلاین وصل نشده است")),
+    }
 }
 
 /// Run a synchronization cycle now. Returns immediately if one is running.
@@ -209,13 +358,7 @@ pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
     let Ok(_guard) = api.sync_lock.try_lock() else {
         return Ok(json!({ "running": true }));
     };
-    let (registered, url): (bool, Option<String>) = {
-        let conn = api.conn.lock().unwrap();
-        conn.query_row("SELECT registered, server_url FROM device", [], |r| Ok((r.get::<_, i64>(0)? == 1, r.get(1)?)))?
-    };
-    let Some(url) = url.filter(|_| registered) else {
-        return Err(ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"));
-    };
+    let ep = registered_endpoint(api)?;
     let token = api.secrets.get(DEVICE_TOKEN)?.ok_or_else(|| {
         ApiError::new("DEVICE_UNAUTHORIZED", "کلید دستگاه پیدا نشد. لطفاً دستگاه را دوباره ثبت کنید.")
     })?;
@@ -224,7 +367,7 @@ pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
         st.running = true;
         st.last_attempt_at = Some(now_ts());
     }
-    let result = (api.transport)(&url, Some(token)).and_then(|t| sync::run(&api.conn, t.as_ref(), &api.device_id));
+    let result = (api.transport)(&ep, Some(token)).and_then(|t| sync::run(&api.conn, t.as_ref(), &api.device_id));
     let mut st = api.status.lock().unwrap();
     st.running = false;
     match &result {
@@ -253,16 +396,11 @@ pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
 pub fn recover_server_restore(api: &Api, ctx: &Ctx) -> ApiResult<Value> {
     ctx.require(Permission::SyncManage)?;
     ctx.require(Permission::SettingsManage)?;
-    let (url, token) = {
-        let _guard = api.sync_lock.lock().unwrap();
-        let conn = api.conn.lock().unwrap();
-        let url: Option<String> = conn.query_row("SELECT server_url FROM device WHERE registered = 1", [], |r| r.get(0)).optional()?.flatten();
-        (url.ok_or_else(|| ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"))?, api.secrets.get(DEVICE_TOKEN)?)
-    };
+    let (ep, token) = (registered_endpoint(api)?, api.secrets.get(DEVICE_TOKEN)?);
     let token = token.ok_or_else(|| ApiError::new("DEVICE_UNAUTHORIZED", "کلید دستگاه پیدا نشد. لطفاً دستگاه را دوباره ثبت کنید."))?;
     let queued = {
         let _guard = api.sync_lock.lock().unwrap();
-        let transport = (api.transport)(&url, Some(token))?;
+        let transport = (api.transport)(&ep, Some(token))?;
         sync::recover_after_server_restore(&api.conn, transport.as_ref())?
     };
     {
@@ -287,6 +425,8 @@ pub fn sync_status(api: &Api, conn: &Connection) -> ApiResult<Value> {
         "last_attempt_at": st.last_attempt_at,
         "last_error": st.last_error.or(db::meta_get(conn, "last_sync_error")?),
         "last_error_code": st.last_error_code,
+        "shop_name": db::meta_get(conn, "shop_name")?,
+        "server": server_info(conn)?,
     }))
 }
 

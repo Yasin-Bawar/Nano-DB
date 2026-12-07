@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::{p, Api};
-use crate::auth::{check_lockout, check_password_policy, clear_failures, hash_password, record_failure, verify_password};
+use crate::auth::{check_lockout, check_password_policy, clear_failures, hash_password, hash_password_bcrypt, insert_password, record_failure, verify_password};
 use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::session::Ctx;
@@ -39,7 +39,7 @@ pub fn login(api: &Api, conn: &Connection, params: Value) -> ApiResult<Value> {
     check_lockout(conn, &username)?;
     let user = db::query_one(
         conn,
-        "SELECT id, username, full_name, role, permissions, password_hash, active, must_change_password
+        "SELECT id, username, full_name, role, permissions, password_hash, password_bcrypt, active, must_change_password
          FROM users WHERE lower(username) = ?1 AND deleted = 0",
         &[username.clone().into()],
         None,
@@ -66,6 +66,15 @@ pub fn login(api: &Api, conn: &Connection, params: Value) -> ApiResult<Value> {
     let token = api.sessions.create(&user_id);
     let ctx = api.context(conn, Some(&token), true)?;
     audit_standalone(conn, &ctx, "auth.login", json!({}))?;
+    if u["password_bcrypt"].as_str().unwrap_or_default().is_empty() {
+        // Accounts created by older versions get the copy the online
+        // database needs the first time their owner signs in.
+        let tx = conn.unchecked_transaction()?;
+        let mut m = Map::new();
+        m.insert("password_bcrypt".into(), json!(hash_password_bcrypt(&a.password)?));
+        Writer::new(&tx, &ctx).update("users", &user_id, m)?;
+        tx.commit()?;
+    }
     Ok(json!({
         "token": token,
         "user": user_json(&ctx, u["must_change_password"] == json!(true)),
@@ -106,7 +115,7 @@ pub fn change_password(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult
     let tx = conn.unchecked_transaction()?;
     let w = Writer::new(&tx, ctx);
     let mut m = Map::new();
-    m.insert("password_hash".into(), json!(hash_password(&a.new_password)?));
+    insert_password(&mut m, &a.new_password)?;
     m.insert("must_change_password".into(), json!(false));
     w.update("users", &ctx.user_id, m)?;
     w.audit("auth.password_changed", "users", &ctx.user_id, json!({}))?;
@@ -205,7 +214,7 @@ pub fn save(api: &Api, conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult
             }
             if let Some(pw) = a.password.as_deref().filter(|s| !s.is_empty()) {
                 check_password_policy(pw)?;
-                m.insert("password_hash".into(), json!(hash_password(pw)?));
+                insert_password(&mut m, pw)?;
                 m.insert("must_change_password".into(), json!(true));
             }
             let row = w.update("users", id, m)?;
@@ -218,7 +227,7 @@ pub fn save(api: &Api, conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult
         None => {
             let pw = a.password.as_deref().ok_or_else(|| ApiError::validation("password", "رمز عبور الزامی است"))?;
             check_password_policy(pw)?;
-            m.insert("password_hash".into(), json!(hash_password(pw)?));
+            insert_password(&mut m, pw)?;
             m.insert("must_change_password".into(), json!(true));
             let row = w.create("users", m)?;
             w.audit("users.created", "users", row["id"].as_str().unwrap_or_default(), json!({ "username": username, "role": a.role }))?;
@@ -244,7 +253,7 @@ pub fn reset_password(api: &Api, conn: &Connection, ctx: &Ctx, params: Value) ->
     let tx = conn.unchecked_transaction()?;
     let w = Writer::new(&tx, ctx);
     let mut m = Map::new();
-    m.insert("password_hash".into(), json!(hash_password(&a.new_password)?));
+    insert_password(&mut m, &a.new_password)?;
     m.insert("must_change_password".into(), json!(true));
     w.update("users", &a.id, m)?;
     w.audit("users.password_reset", "users", &a.id, json!({}))?;

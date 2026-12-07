@@ -53,8 +53,10 @@ pub struct EntityDef {
     pub columns: &'static [Col],
     /// Append-only entities can never be updated after creation.
     pub insert_only: bool,
-    /// Permission required to create/update rows of this entity.
-    pub write_permission: crate::Permission,
+    /// Permissions that allow creating/updating rows of this entity (any one
+    /// is enough). A sale, for example, also marks the bicycle as sold and
+    /// creates warranties, so a salesperson may write those rows as part of it.
+    pub write_permissions: &'static [crate::Permission],
 }
 
 impl EntityDef {
@@ -84,17 +86,20 @@ pub const ENTITIES: &[EntityDef] = &[
             c("role", Text),
             c("permissions", Text),
             c("password_hash", Text),
+            // bcrypt copy of the password, checked by the online server when
+            // an administrator connects a new computer ("join existing shop").
+            c("password_bcrypt", Text),
             c("active", Bool),
             c("must_change_password", Bool),
         ],
         insert_only: false,
-        write_permission: P::UsersManage,
+        write_permissions: &[P::UsersManage],
     },
     EntityDef {
         name: "settings",
         columns: &[c("value", Text)],
         insert_only: false,
-        write_permission: P::SettingsManage,
+        write_permissions: &[P::SettingsManage],
     },
     EntityDef {
         name: "customers",
@@ -109,7 +114,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::CustomersEdit,
+        write_permissions: &[P::CustomersEdit, P::SalesCreate, P::ServiceEdit],
     },
     EntityDef {
         name: "bicycles",
@@ -131,7 +136,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::InventoryEdit,
+        write_permissions: &[P::InventoryEdit, P::SalesCreate, P::SalesVoid, P::ServiceEdit],
     },
     EntityDef {
         name: "batteries",
@@ -152,7 +157,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::InventoryEdit,
+        write_permissions: &[P::InventoryEdit, P::SalesCreate, P::SalesVoid, P::ServiceEdit],
     },
     EntityDef {
         name: "products",
@@ -168,7 +173,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::InventoryEdit,
+        write_permissions: &[P::InventoryEdit],
     },
     EntityDef {
         name: "stock_movements",
@@ -182,7 +187,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("note", Text),
         ],
         insert_only: true,
-        write_permission: P::InventoryEdit,
+        write_permissions: &[P::InventoryEdit, P::SalesCreate, P::SalesVoid, P::ServiceEdit],
     },
     EntityDef {
         name: "sales",
@@ -199,7 +204,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::SalesCreate,
+        write_permissions: &[P::SalesCreate, P::SalesVoid],
     },
     EntityDef {
         name: "sale_items",
@@ -214,7 +219,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("line_total", Int),
         ],
         insert_only: true,
-        write_permission: P::SalesCreate,
+        write_permissions: &[P::SalesCreate],
     },
     EntityDef {
         name: "payments",
@@ -232,7 +237,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::PaymentsCreate,
+        write_permissions: &[P::PaymentsCreate, P::PaymentsVoid, P::SalesCreate, P::SalesVoid],
     },
     EntityDef {
         name: "warranties",
@@ -250,7 +255,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("status", Text),
         ],
         insert_only: false,
-        write_permission: P::WarrantiesEdit,
+        write_permissions: &[P::WarrantiesEdit, P::SalesCreate, P::SalesVoid],
     },
     EntityDef {
         name: "service_orders",
@@ -276,7 +281,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("notes", Text),
         ],
         insert_only: false,
-        write_permission: P::ServiceEdit,
+        write_permissions: &[P::ServiceEdit],
     },
     EntityDef {
         name: "audit_logs",
@@ -289,7 +294,7 @@ pub const ENTITIES: &[EntityDef] = &[
             c("details", Text),
         ],
         insert_only: true,
-        write_permission: P::None,
+        write_permissions: &[P::None],
     },
 ];
 

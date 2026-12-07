@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use nano_core::keystore::FileStore;
-use nano_core::sync::http_factory;
+use nano_core::sync::supabase_factory;
 use nano_core::Api;
 use serde_json::{json, Value};
 
@@ -51,7 +51,7 @@ fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "./nano-dev-data".into()));
     std::fs::create_dir_all(&dir).unwrap();
     let secrets = Arc::new(FileStore { dir: dir.join("secrets") });
-    let api = Api::open(&dir, secrets, http_factory()).expect("open database");
+    let api = Api::open(&dir, secrets, supabase_factory()).expect("open database");
     let listener = TcpListener::bind("127.0.0.1:1421").unwrap();
     eprintln!("NANO dev bridge on http://127.0.0.1:1421 (data: {})", dir.display());
     for stream in listener.incoming().flatten() {

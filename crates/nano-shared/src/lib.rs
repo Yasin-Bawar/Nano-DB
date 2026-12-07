@@ -1,5 +1,5 @@
 //! Shared domain definitions used by both the NANO desktop application
-//! (`nano-core`) and the NANO cloud server (`nano-server`).
+//! (`nano-core`) and the online database (`supabase/`).
 //!
 //! Keeping the entity registry, validation rules, permissions and the
 //! synchronization protocol in one crate guarantees that the desktop client
@@ -8,6 +8,7 @@
 pub mod entities;
 pub mod models;
 pub mod permissions;
+pub mod registry_sql;
 pub mod sync;
 
 pub use entities::{entity, Col, ColKind, EntityDef, ENTITIES};

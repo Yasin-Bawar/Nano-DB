@@ -3,7 +3,6 @@ resolver = "2"
 members = [
   "crates/nano-shared",
   "crates/nano-core",
-  "crates/nano-server",
   "apps/desktop/src-tauri",
 ]
 

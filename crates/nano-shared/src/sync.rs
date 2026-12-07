@@ -1,4 +1,5 @@
-//! Wire protocol between the desktop application and the cloud server.
+//! Wire protocol between the desktop application and the online database
+//! (the `public.nano_*` functions in `supabase/migrations`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -84,27 +85,40 @@ pub struct PullResponse {
     #[serde(default)]
     pub latest_seq: Option<i64>,
     /// Changes whenever the server database is restored from a backup
-    /// (`nano-server mark-restored`). A computer that saw another value
+    /// (`select nano.mark_restored()`). A computer that saw another value
     /// stops synchronizing until an administrator runs the recovery.
     #[serde(default)]
     pub epoch: Option<String>,
+    #[serde(default)]
+    pub shop_id: Option<String>,
+    #[serde(default)]
+    pub shop_name: Option<String>,
+    /// Channel on which the server announces new changes (Supabase Realtime).
+    #[serde(default)]
+    pub realtime_topic: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RegisterRequest {
     pub device_name: String,
     /// Device id generated locally on first start.
     pub device_id: String,
-    /// Either a bootstrap token (first device, empty server) ...
-    #[serde(default)]
-    pub bootstrap_token: Option<String>,
-    /// ... or the credentials of an administrator.
-    #[serde(default)]
+    /// New shop: the signup code from the operator of the online database ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signup_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shop_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// ... or an existing shop and the credentials of one of its administrators.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shop_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_username: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_password: Option<String>,
     /// Short code already used in this device's document numbers, if any.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_code: Option<String>,
 }
 
@@ -113,7 +127,21 @@ pub struct RegisterResponse {
     pub device_id: String,
     pub device_code: String,
     pub device_token: String,
+    #[serde(default)]
     pub server_empty: bool,
+    #[serde(default)]
+    pub shop_id: Option<String>,
+    #[serde(default)]
+    pub shop_name: Option<String>,
+}
+
+/// A shop listed for "connect to an existing shop".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ShopInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub city: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

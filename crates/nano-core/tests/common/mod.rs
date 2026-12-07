@@ -16,6 +16,7 @@ pub struct FakeServer {
     pub offline: Mutex<bool>,
     /// Server copies returned for conflicts/rejections, by row id.
     pub server_copies: Mutex<std::collections::HashMap<String, Value>>,
+    pub registers: Mutex<Vec<RegisterRequest>>,
 }
 
 pub struct FakeTransport(pub Arc<FakeServer>);
@@ -27,8 +28,19 @@ impl Transport for FakeTransport {
         }
         Ok(HealthResponse { status: "ok".into(), protocol: 1, server_time: "".into() })
     }
+    fn list_shops(&self) -> ApiResult<Vec<ShopInfo>> {
+        Ok(vec![ShopInfo { id: "11111111-1111-4111-8111-111111111111".into(), name: "NANO Kabul".into(), city: Some("کابل".into()) }])
+    }
     fn register(&self, req: &RegisterRequest) -> ApiResult<RegisterResponse> {
-        Ok(RegisterResponse { device_id: req.device_id.clone(), device_code: "D07".into(), device_token: "tok".into(), server_empty: true })
+        self.0.registers.lock().unwrap().push(req.clone());
+        Ok(RegisterResponse {
+            device_id: req.device_id.clone(),
+            device_code: "D07".into(),
+            device_token: "tok".into(),
+            server_empty: true,
+            shop_id: Some(req.shop_id.clone().unwrap_or_else(|| "22222222-2222-4222-8222-222222222222".into())),
+            shop_name: req.shop_name.clone(),
+        })
     }
     fn push(&self, req: &PushRequest) -> ApiResult<PushResponse> {
         self.0.pushes.lock().unwrap().push(req.clone());
@@ -69,12 +81,12 @@ impl Transport for FakeTransport {
     fn pull(&self, cursor: i64, _limit: u32) -> ApiResult<PullResponse> {
         let rows: Vec<ServerRow> = self.0.pull_rows.lock().unwrap().iter().filter(|r| r.server_seq > cursor).cloned().collect();
         let next = rows.iter().map(|r| r.server_seq).max().unwrap_or(cursor);
-        Ok(PullResponse { changes: rows, next_cursor: next, has_more: false, latest_seq: None, epoch: None })
+        Ok(PullResponse { changes: rows, next_cursor: next, has_more: false, latest_seq: None, epoch: None, shop_id: None, shop_name: None, realtime_topic: Some("topic-1".into()) })
     }
 }
 
 pub fn factory(server: Arc<FakeServer>) -> TransportFactory {
-    Box::new(move |_url, _tok| Ok(Box::new(FakeTransport(server.clone())) as Box<dyn Transport>))
+    Box::new(move |_ep, _tok| Ok(Box::new(FakeTransport(server.clone())) as Box<dyn Transport>))
 }
 
 pub struct TestApp {
