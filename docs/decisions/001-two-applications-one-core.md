@@ -243,3 +243,147 @@ derivable, so a receipt reprinted a year later shows what was actually paid.
 
 No approval: a customer at the counter cannot wait for one, and the owner sees
 every sale in the reports.
+
+---
+
+## Addendum, 2026-12-14: the business side
+
+The owner's full specification arrived: alongside the warehouse, NANO Parts
+Manager is to be the shop's business system — sales with wholesale and retail
+prices, purchasing with supplier debt, customers, expenses, real profit, and a
+QR label for every part. What follows is what that changed and why.
+
+### `customers` became a shared table
+
+The parts counter sells to the same people the motorcycle shop does. Two
+customer lists would mean one man with two records, two phone numbers and —
+once credit exists — two debts, with no way to say which is right.
+
+So `customers` is tagged `Domain::Shared` and gains `shop_name`,
+`customer_kind` and `credit_limit`. Both applications materialize and
+synchronize the one list.
+
+The cost is that `api/customers.rs` now builds its queries per application: a
+customer's history is invoices and tune-up visits in NANO Sales, and counter
+sales and an account balance here. Neither application has the other's tables,
+so asking for them would fail on a missing table rather than return nothing.
+The domain test there is **not** redundant with the permission test beside it —
+an administrator holds every permission in both applications, so the permission
+alone would not have stopped the warehouse asking for `invoices`.
+
+### Balances are computed, never stored
+
+The same decision as the stock figures, for the same reason. A customer owes
+`Σ(sales.total − sales.paid) − Σ(payments in − payments out)`; a supplier is
+owed the value of what **arrived** less what was paid out. There is no debt
+column anywhere for a screen to overwrite.
+
+`payments` is `insert_only`, so a payment entered by mistake is undone by
+`payments.reverse`, which writes its opposite and points at the original. Both
+rows stay, which is the point: a receipt already in a customer's hand still
+matches something in the system. A reversal requires a reason and cannot itself
+be reversed.
+
+A supplier's debt comes from goods **received**, not goods ordered. A purchase
+order is an intention; stock on the shelf is a debt. A partly delivered order
+therefore shows only the part that came.
+
+### Two prices, one part
+
+`parts.wholesale_price` joins `sale_price`. The alternative — two catalog rows
+— was rejected for the same reason `purpose` is a column rather than two
+catalogs: one physical part would then carry two barcodes, and a scanner cannot
+tell them apart.
+
+Which price is charged follows the customer's `customer_kind`, so the clerk
+does not have to remember who is a dealer; an explicit choice on the form still
+wins, and a price typed on a line wins over both. A part with no wholesale
+figure falls back to the retail one, so the second price only has to be typed
+for the parts that need it.
+
+### Credit belongs to somebody
+
+A sale whose `paid` is less than its `total` **requires** a `customer_id`, in
+Rust and in a PostgreSQL check constraint. Without that rule a shop accumulates
+a list of money owed by nobody, which can neither be collected nor written off.
+
+Going past `credit_limit` is **reported, not refused**: a customer at the
+counter cannot wait for the owner to be found, and the sale response carries
+`over_credit_limit` so the clerk is told and can ask. Refusing would be the
+wrong trade — it stops a legitimate sale to prevent a decision the owner may
+well make anyway.
+
+### Real profit, and what it does not know
+
+```text
+gross profit = revenue − cost of goods sold
+net profit   = gross profit − expenses
+```
+
+The cost of goods sold uses the weighted average of each part's receipts at the
+time of reporting. That is an approximation: a true per-sale cost would need the
+ledger replayed sale by sale. It is **named as one** — every part sold whose
+purchase price was never recorded is listed in `unpriced_parts` rather than
+costed at zero, and the screens print that warning above the figure. A profit
+number that quietly treats stock as free is worse than one that says what it is
+missing.
+
+`expenses` is a separate record rather than anything inferred, because without
+it «سود واقعی» would be the margin on a price list.
+
+### QR labels are generated, never stored
+
+`parts.labels` renders the code in Rust (`qrcode` crate, SVG out) on every
+request. Nothing is saved, so there is no image to go stale when a part is
+renumbered, nothing to synchronize, and no way for the sticker on the shelf to
+disagree with the catalog.
+
+The code carries the part number and nothing else — not a URL, not JSON —
+because `parts.lookup` already matches a part number, an internal code or any
+barcode. The same scan therefore works at the counter, on the receiving bench
+and in a count sheet, and a scanner that types it as keyboard input lands the
+right text in the search box.
+
+The SVG is built server-side specifically so the print view needs no script and
+no network. It is inlined with `dangerouslySetInnerHTML`, which is safe *here
+and only here*: the markup is built from a QR matrix, so the part number only
+ever becomes black and white squares.
+
+### A third role
+
+`Role::Counter` is the limited account the brief asks for: sells, takes money
+and keeps the customer list; moves no warehouse stock, buys nothing, and has no
+`accounting.view`. `accounting.view` is withheld from the warehouse role too,
+beside `stock.approve` and for the same kind of reason — what the shop earns on
+a part is the owner's business. An administrator can still grant either to an
+individual account, which is what the custom-permission branch is for.
+
+### Three bugs this work surfaced
+
+Worth recording, because each was invisible until something new leaned on it:
+
+* **`repairs.*` reached the warehouse.** `method_domain` derives a method
+  group's application from the registry, but the repair entities are named
+  `repair_jobs` and `repair_problems`, so the group `repairs` matched nothing
+  and fell through to `Shared`. The warehouse then reached the repair bench's
+  code and failed deep in SQLite. There is now a test listing every group that
+  is *not* an entity name, which is the only place this can go wrong.
+* **The server's `users.role` check never grew.** `battery_tech` and
+  `motorcycle_tech` were added to the registry without widening the PostgreSQL
+  constraint, so either pushed from a disconnected computer was refused by the
+  database. Fixed in `nano-server/migrations/007`.
+* **The Supabase schema guard skipped any column with a digit in its name.**
+  Its parser accepted only `[a-z_]`, so `customers.phone2` was invisible to it —
+  harmless while `customers` was sales-only, and exactly the kind of gap that
+  reports a schema complete while a column is missing.
+
+### Still deliberately not built
+
+* **Sales → stock deduction.** Unchanged: NANO Sales still has no inventory.
+* **The phone scanner web app**, and barcode label printing for *barcodes* —
+  QR labels are in, Code-128 barcode generation is not.
+* **Per-chassis motorcycle tracking**, still waiting on the merge.
+* **Payroll.** `users` records who works here and what they may do; the brief's
+  "Employees" table in the accounting sense — wages, attendance — is not built.
+  Wages are recorded as an expense category, which is what the profit figure
+  needs and no more.

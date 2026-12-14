@@ -32,13 +32,36 @@ ledger, so every change leaves a movement behind saying why, and the figures
 can be answered for. Moving parts to the shop writes two ledger rows, out of
 one place and into the other, so a move is never mistaken for a sale.
 
-It also covers suppliers and purchase orders (as a source of stock, not as
-accounting), partial deliveries, inventory counting, and reports: stock on
-hand, valuation at weighted average purchase cost, and what each worker
-carried to the shop.
+The motorcycles arrive from China in pieces and are assembled here, so the
+catalog holds parts for building, parts for selling, and the finished machines
+— one catalog with a tag, because a brake pad fitted during assembly and sold
+over the counter is one physical part with one barcode. A day's assembly is
+filed as one end-of-day report. Goods reach the shop only after the owner has
+approved the request, and the person who sends them is never the person who
+agreed to it.
 
-No invoices, no customers, no payments — those are NANO Sales' and are not
-duplicated here.
+It is also the shop's business system:
+
+* **Counter sales** of parts, by QR or barcode scan, with a printed receipt.
+  Each part carries a retail and a wholesale price, and which is charged
+  follows the customer's kind.
+* **Customers**, shared with NANO Sales so one man is one record, with a
+  credit limit and an account statement.
+* **Purchasing** with partial deliveries and what each supplier is owed —
+  measured by what arrived, not by what was ordered.
+* **Payments** in both directions, append-only: a mistake is undone by its
+  opposite, never by deleting a receipt someone is holding.
+* **Expenses** and **real profit** — takings less the cost of the goods sold
+  less what the shop cost to run, with every part whose purchase price is
+  unknown named rather than counted as free.
+* **QR labels** for the shelf, generated from the part number on demand so a
+  sticker can never disagree with the catalog.
+* **Inventory counting**, stock valuation at weighted average cost, and
+  reports by day, by month and by worker.
+
+Motorcycle invoicing stays in NANO Sales: it owns the buyer, the chassis
+number and the guarantee, and selling a motorcycle over the parts counter is
+refused.
 
 ## Both
 
