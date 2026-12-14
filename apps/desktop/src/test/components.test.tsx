@@ -7,8 +7,8 @@ import { DateInput, MoneyInput } from "../components/inputs";
 import { useState } from "react";
 
 const rows = [
-  { id: "a", name: "بایسکل", price: 300 },
-  { id: "b", name: "بتری", price: 100 },
+  { id: "a", name: "سیکل برقی", price: 300 },
+  { id: "b", name: "باتری", price: 100 },
   { id: "c", name: "چارجر", price: 200 },
 ];
 
@@ -18,7 +18,7 @@ describe("DataTable", () => {
     render(<DataTable rows={rows} onRowClick={onRowClick} columns={[{ key: "name", header: "نام" }, { key: "price", header: "قیمت" }]} />);
     fireEvent.click(screen.getByText("قیمت"));
     const cells = screen.getAllByRole("row").slice(1).map((r) => r.textContent);
-    expect(cells).toEqual(["بتری100", "چارجر200", "بایسکل300"]);
+    expect(cells).toEqual(["باتری100", "چارجر200", "سیکل برقی300"]);
     const table = screen.getByRole("table");
     fireEvent.keyDown(table, { key: "ArrowDown" });
     fireEvent.keyDown(table, { key: "ArrowDown" });

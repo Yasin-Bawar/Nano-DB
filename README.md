@@ -1,22 +1,62 @@
-# NANO — electric-bicycle store management for Windows
+# NANO — electric-motorcycle shop software for Windows
 
-NANO is an offline-first Windows 10/11 desktop application for an electric-bicycle
-store: customers, bicycle and battery stock (by serial number), parts, sales and
-invoices, payments and receivables, warranties and warranty cards, service orders,
-reports, employees and permissions. The interface is Dari (Persian), right-to-left,
-with Afghani (AFN) amounts and the Solar Hijri calendar.
+NANO is two offline-first Windows 10/11 desktop applications for an
+electric-motorcycle shop, built on one shared Rust core.
+
+## NANO Sales — `apps/desktop`
+
+It does one thing: write the invoice.
+
+Each invoice is one complete sale — the buyer, the motorcycle, the battery that
+went with it, the money taken, and the two windows that open the moment it is
+saved: the battery guarantee and a year of free tune-ups (آچارکشی). The goods are
+typed onto the invoice rather than picked from stock, so there is no inventory to
+keep.
+
+It also holds what the shop needs afterwards: the customer photographed at the
+counter with his tazkira and the signed paper invoice, a lookup by plate, chassis,
+motor or battery serial, a log of every tune-up visit, and the chain of owners as
+a motorcycle is resold from one person to the next.
+
+The interface is Dari (Persian), right-to-left, with the Solar Hijri calendar.
+Money is recorded in Afghani and dollars with the day's exchange rate.
+
+## NANO Parts Manager — `apps/parts`
+
+The store house. One person enters what is on the shelves, records what
+arrives from a supplier, and records what a shop worker carries away — who
+took it, what, and when — so the owner can read it back later.
+
+Stock is never a number anyone types. A balance is the sum of an append-only
+ledger, so every change leaves a movement behind saying why, and the figures
+can be answered for. Moving parts to the shop writes two ledger rows, out of
+one place and into the other, so a move is never mistaken for a sale.
+
+It also covers suppliers and purchase orders (as a source of stock, not as
+accounting), partial deliveries, inventory counting, and reports: stock on
+hand, valuation at weighted average purchase cost, and what each worker
+carried to the shop.
+
+No invoices, no customers, no payments — those are NANO Sales' and are not
+duplicated here.
+
+## Both
 
 Every computer keeps a complete encrypted database and works without internet.
-An optional central server synchronizes several computers of the same store.
+NANO Sales synchronizes through a central REST API; NANO Parts Manager
+synchronizes directly with Supabase, where the server half of the same
+protocol lives in the database as PostgreSQL functions. See
+[docs/decisions/001-two-applications-one-core.md](docs/decisions/001-two-applications-one-core.md).
 
 | Part | Technology | Location |
 |---|---|---|
-| Desktop shell | Tauri 2 | `apps/desktop/src-tauri` |
-| Interface | React 19, TypeScript, Vite, Tailwind CSS 4 | `apps/desktop/src` |
+| Desktop shells | Tauri 2 | `apps/desktop/src-tauri`, `apps/parts/src-tauri` |
+| Interfaces | React 19, TypeScript, Vite, Tailwind CSS 4 | `apps/desktop/src`, `apps/parts/src` |
 | Desktop core (business logic, auth, sync, backups) | Rust, SQLite + SQLCipher | `crates/nano-core` |
 | Shared data model, validation, permissions, sync protocol | Rust | `crates/nano-shared` |
-| Central server (REST API) | Rust (axum), PostgreSQL | `crates/nano-server` |
-| PostgreSQL schema | SQL | `db/postgres` (same as `crates/nano-server/migrations`) |
+| Central server for Sales (REST API) | Rust (axum), PostgreSQL | `crates/nano-server` |
+| PostgreSQL schema for Sales | SQL | `db/postgres` (same as `crates/nano-server/migrations`) |
+| PostgreSQL schema + sync protocol for Parts | SQL (Supabase) | `db/supabase/migrations` |
 | Server deployment | Docker Compose, Caddy | `deploy` |
 | CI and Windows release | GitHub Actions | `.github/workflows` |
 
@@ -29,30 +69,42 @@ For store owners and administrators (Dari):
 3. [Central server](docs/fa/03-server.md)
 4. [Architecture, synchronization and security](docs/fa/04-architecture-and-security.md)
 5. [Building installers and publishing updates](docs/fa/05-release-and-updates.md)
+6. [NANO Parts Manager — the store house](docs/fa/06-parts-manager.md)
 
 For developers (English): [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Quick start (development)
 
+Either application, swapping `desktop` for `parts`:
+
 ```bash
-cd apps/desktop
+cd apps/desktop   # or apps/parts
 npm ci
 npm run tauri dev
 ```
 
-Build the Windows installers (.msi and .exe) on Windows:
+Build the Windows installers (.msi and .exe) on Windows, from the same
+directory:
 
 ```bash
-cd apps/desktop
 npm run tauri build
 ```
 
-Run all tests (PostgreSQL needed for the end-to-end sync tests):
+Run all tests. PostgreSQL is needed for the two end-to-end suites — NANO Sales'
+sync against its server, and NANO Parts Manager's sync functions — and both
+are skipped when their variable is unset:
 
 ```bash
-NANO_TEST_DATABASE_URL=postgres://nano:nano@localhost:5432/nano_test cargo test -p nano-shared -p nano-core -p nano-server
+NANO_TEST_DATABASE_URL=postgres://nano:nano@localhost:5432/nano_test NANO_SUPABASE_TEST_URL=postgres://nano:nano@localhost:5432/nano_test   cargo test -p nano-shared -p nano-core -p nano-server
 ```
 
 ```bash
 cd apps/desktop && npm test
+cd apps/parts && npm test
+```
+
+Apply the warehouse schema to a Supabase project:
+
+```bash
+SUPABASE_DB_URL='postgresql://postgres:PASSWORD@db.PROJECT.supabase.co:5432/postgres' NANO_PARTS_BOOTSTRAP_TOKEN="$(openssl rand -hex 24)"   deploy/supabase-apply.sh
 ```

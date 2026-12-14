@@ -1,20 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Printer } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
 import { useRpc } from "../lib/hooks";
-import { daysUntil, formatDate, formatMoney, formatNumber, isoToJalali, todayIso } from "../lib/format";
+import { daysUntil, formatDate, formatMoney, formatNumber, formatUsd, isoToJalali } from "../lib/format";
 import { DARI_MONTHS } from "../lib/jalali";
-import { BATTERY_STATUS, BICYCLE_STATUS, ITEM_TYPES, SERVICE_STATUS } from "../lib/labels";
 import { BarChart, dailySeries, type BarDatum } from "../components/BarChart";
 import { DataTable } from "../components/DataTable";
 import { DateRangeFilter, presetRange, type Range } from "../components/DateRange";
 import { HBarList } from "../components/HBarList";
-import { Button, Card, ErrorBox, PageHeader, Select, Spinner, StatusBadge, Tabs } from "../components/ui";
+import { Button, Card, ErrorBox, PageHeader, Spinner, Tabs } from "../components/ui";
 import { TablePrint } from "../print/TablePrint";
 import { printNow } from "../print/PrintArea";
 
-type Tab = "sales" | "receivables" | "inventory" | "warranties" | "service";
+type Tab = "invoices" | "windows";
 
 function Kpi({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
@@ -47,212 +45,232 @@ function seriesFor(rows: any[], from: string, to: string): BarDatum[] {
   return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-function SalesReport({ range, printing }: { range: Range; printing: boolean }) {
-  const { can } = useAuth();
-  const { data, loading, error } = useRpc<any>("reports.sales", { from: range.from, to: range.to });
-  if (loading && !data) return <Spinner />;
-  if (error || !data) return <ErrorBox message={error} />;
-  const s = data.summary;
+export default function ReportsPage() {
+  const [tab, setTab] = useState<Tab>("invoices");
+  const [preset, setPreset] = useState("30");
+  const [range, setRange] = useState<Range>(presetRange("30"));
+  const [printing, setPrinting] = useState(false);
+
+  useEffect(() => {
+    if (!printing) return;
+    printNow();
+    const done = () => setPrinting(false);
+    window.addEventListener("afterprint", done);
+    return () => window.removeEventListener("afterprint", done);
+  }, [printing]);
+
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="فروش خالص" value={formatMoney(s.total)} sub={`${formatNumber(s.count)} فاکتور — ${formatNumber(data.voided_count)} باطل`} />
-        <Kpi label="تخفیف داده شده" value={formatMoney(s.discount)} sub={`جمع قبل از تخفیف: ${formatMoney(s.subtotal)}`} />
-        <Kpi label="پول دریافت شده" value={formatMoney(data.payments_received)} sub="همه پرداخت‌های این بازه" />
-        {can("inventory.view_cost") && data.gross_profit !== undefined
-          ? <Kpi label="مفاد ناخالص" value={formatMoney(data.gross_profit)} sub={`قیمت تمام شده: ${formatMoney(data.cost_of_goods)}`} />
-          : <Kpi label="میانگین هر فاکتور" value={formatMoney(s.count ? Math.round(s.total / s.count) : 0)} />}
+    <div className="space-y-5">
+      <PageHeader
+        title="گزارش‌ها"
+        actions={
+          <>
+            {tab === "invoices" && (
+              <DateRangeFilter
+                preset={preset}
+                range={range}
+                onChange={(p, r) => {
+                  setPreset(p);
+                  setRange(r);
+                }}
+              />
+            )}
+            <Button icon={<Printer className="size-4" />} onClick={() => setPrinting(true)}>
+              چاپ
+            </Button>
+          </>
+        }
+      />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: "invoices", label: "فروش" },
+          { value: "windows", label: "گرانتی و آچارکشی" },
+        ]}
+      />
+      {tab === "invoices" ? <InvoiceReport range={range} printing={printing} /> : <WindowsReport printing={printing} />}
+    </div>
+  );
+}
+
+function InvoiceReport({ range, printing }: { range: Range; printing: boolean }) {
+  const { data, error, loading } = useRpc<any>("reports.invoices", { from: range.from, to: range.to });
+  if (loading && !data) return <Spinner />;
+  if (!data) return <ErrorBox message={error} />;
+  const s = data.summary ?? {};
+  const avg = s.count > 0 ? Math.round(s.amount / s.count) : 0;
+
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Kpi label="تعداد فاکتور" value={formatNumber(s.count)} sub={`باطل شده: ${formatNumber(data.voided_count)}`} />
+        <Kpi label="مجموع دریافتی" value={formatMoney(s.amount)} sub={s.amount_usd ? formatUsd(s.amount_usd) : undefined} />
+        <Kpi label="میانگین هر فاکتور" value={formatMoney(avg)} />
+        <Kpi
+          label="مراجعه‌ها"
+          value={formatNumber(data.visits?.count ?? 0)}
+          sub={`رایگان: ${formatNumber(data.visits?.free_count ?? 0)} — دریافتی: ${formatMoney(data.visits?.charged ?? 0)}`}
+        />
       </div>
-      <Card title={`فروش ${spanDays(data.from, data.to) <= 62 ? "روزانه" : "ماهانه"} (${formatDate(data.from)} تا ${formatDate(data.to)})`}>
-        <BarChart data={seriesFor(data.by_day, data.from, data.to)} />
+
+      <Card title="دریافتی در بازه">
+        <BarChart data={seriesFor(data.by_day ?? [], data.from, data.to)} />
       </Card>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card title="بر اساس نوع جنس"><HBarList rows={data.by_type.map((r: any) => ({ label: ITEM_TYPES[r.item_type] ?? r.item_type, value: r.total, sub: `${formatNumber(r.quantity)} عدد` }))} /></Card>
-        <Card title="بر اساس فروشنده"><HBarList rows={data.by_seller.map((r: any) => ({ label: r.seller, value: r.total, sub: `${formatNumber(r.count)} فاکتور` }))} /></Card>
-        <Card title="پرفروش‌ترین مدل‌های بایسکل"><HBarList rows={data.top_models.map((r: any) => ({ label: r.model, value: r.total, sub: `${formatNumber(r.count)} عدد` }))} /></Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card title="بر اساس مدل موترسایکل">
+          <HBarList
+            rows={(data.by_model ?? []).map((r: any) => ({
+              label: r.model,
+              value: r.total,
+              sub: `${formatNumber(r.count)} عدد`,
+            }))}
+          />
+        </Card>
+        <Card title="بر اساس فروشنده">
+          <HBarList
+            rows={(data.by_seller ?? []).map((r: any) => ({
+              label: r.seller,
+              value: r.total,
+              sub: `${formatNumber(r.count)} فاکتور`,
+            }))}
+          />
+        </Card>
+        <Card title="بر اساس باتری">
+          <HBarList
+            rows={(data.by_battery ?? []).map((r: any) => ({
+              label: `${r.brand} (${r.chemistry})`,
+              value: r.count,
+            }))}
+            money={false}
+          />
+        </Card>
+        <Card title="انتقال مالکیت">
+          <p className="py-6 text-center">
+            <span className="block text-3xl font-bold text-slate-800">{formatNumber(data.transfer_count)}</span>
+            <span className="mt-1 block text-sm text-slate-500">موترسایکل در این بازه صاحب جدید گرفته</span>
+          </p>
+        </Card>
       </div>
+
       {printing && (
-        <TablePrint title="گزارش فروش" subtitle={`${formatDate(data.from)} تا ${formatDate(data.to)}`}
+        <TablePrint
+          title="گزارش فروش"
+          subtitle={`${formatDate(data.from)} تا ${formatDate(data.to)}`}
           summary={[
-            { label: "فروش خالص", value: formatMoney(s.total) }, { label: "تعداد فاکتور", value: formatNumber(s.count) },
-            { label: "تخفیف", value: formatMoney(s.discount) }, { label: "دریافتی", value: formatMoney(data.payments_received) },
-            ...(data.gross_profit !== undefined ? [{ label: "مفاد ناخالص", value: formatMoney(data.gross_profit) }] : []),
+            { label: "تعداد فاکتور", value: formatNumber(s.count) },
+            { label: "مجموع دریافتی", value: formatMoney(s.amount) },
+            { label: "دریافتی به دالر", value: formatUsd(s.amount_usd) },
+            { label: "میانگین هر فاکتور", value: formatMoney(avg) },
+            { label: "انتقال مالکیت", value: formatNumber(data.transfer_count) },
           ]}
-          columns={[{ header: "تاریخ", cell: (r) => formatDate(r.date) }, { header: "تعداد فاکتور", cell: (r) => formatNumber(r.count) }, { header: "مبلغ", cell: (r) => formatMoney(r.total) }]}
-          rows={data.by_day} />
+          columns={[
+            { header: "مدل", cell: (r: any) => r.model },
+            { header: "تعداد", cell: (r: any) => formatNumber(r.count) },
+            { header: "مجموع", cell: (r: any) => formatMoney(r.total) },
+          ]}
+          rows={data.by_model ?? []}
+        />
       )}
     </div>
   );
 }
 
-function ReceivablesReport({ printing }: { printing: boolean }) {
-  const nav = useNavigate();
-  const { data, loading, error } = useRpc<any>("reports.receivables");
-  if (loading && !data) return <Spinner />;
-  if (error || !data) return <ErrorBox message={error} />;
-  const cols = [
-    { key: "full_name", header: "مشتری", render: (r: any) => <span className="font-medium">{r.full_name}</span> },
-    { key: "phone", header: "تلفن", render: (r: any) => <span className="ltr">{r.phone}</span> },
-    { key: "total_sales", header: "مجموع خرید", align: "end" as const, render: (r: any) => formatMoney(r.total_sales) },
-    { key: "total_paid", header: "پرداخت شده", align: "end" as const, render: (r: any) => formatMoney(r.total_paid) },
-    { key: "balance", header: "باقی‌مانده", align: "end" as const, render: (r: any) => <b className="text-red-600">{formatMoney(r.balance)}</b> },
-    { key: "last_sale_date", header: "آخرین خرید", render: (r: any) => formatDate(r.last_sale_date) },
-    { key: "last_payment_date", header: "آخرین پرداخت", render: (r: any) => {
-      const d = r.last_payment_date ? -daysUntil(r.last_payment_date) : null;
-      return <span className={d === null || d > 60 ? "text-amber-700" : ""}>{formatDate(r.last_payment_date)}</span>;
-    } },
-  ];
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Kpi label="مجموع باقی‌داری" value={formatMoney(data.total)} />
-        <Kpi label="تعداد مشتریان بدهکار" value={formatNumber(data.rows.length)} />
-      </div>
-      <Card padded={false}><DataTable rows={data.rows} columns={cols} onRowClick={(r) => nav(`/customers/${r.id}`)} empty="هیچ مشتری باقی‌داری ندارد" /></Card>
-      {printing && <TablePrint title="گزارش باقی‌داری مشتریان" summary={[{ label: "مجموع", value: formatMoney(data.total) }]}
-        columns={[
-          { header: "مشتری", cell: (r) => r.full_name }, { header: "تلفن", cell: (r) => <span className="ltr">{r.phone}</span> },
-          { header: "مجموع خرید", cell: (r) => formatMoney(r.total_sales) }, { header: "پرداخت شده", cell: (r) => formatMoney(r.total_paid) },
-          { header: "باقی‌مانده", cell: (r) => formatMoney(r.balance) }, { header: "آخرین پرداخت", cell: (r) => formatDate(r.last_payment_date) },
-        ]} rows={data.rows} />}
-    </div>
-  );
-}
-
-function InventoryReport({ printing }: { printing: boolean }) {
-  const { can } = useAuth();
-  const { data, loading, error } = useRpc<any>("reports.inventory");
-  if (loading && !data) return <Spinner />;
-  if (error || !data) return <ErrorBox message={error} />;
-  const low = data.products.filter((p: any) => p.stock <= (p.min_stock ?? 0));
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="ارزش فروش موجودی" value={formatMoney(data.stock_sale_value)} />
-        {can("inventory.view_cost") && <Kpi label="ارزش خرید موجودی" value={formatMoney(data.stock_cost_value)} />}
-        <Kpi label="اقلام کم‌موجود" value={formatNumber(low.length)} />
-      </div>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card title="بایسکل‌ها بر اساس وضعیت">
-          <ul className="space-y-2 text-sm">{data.bicycles_by_status.map((r: any) => <li key={r.status} className="flex justify-between"><StatusBadge map={BICYCLE_STATUS} value={r.status} /><b>{formatNumber(r.count)}</b></li>)}</ul>
-        </Card>
-        <Card title="بتری‌ها بر اساس وضعیت">
-          <ul className="space-y-2 text-sm">{data.batteries_by_status.map((r: any) => <li key={r.status} className="flex justify-between"><StatusBadge map={BATTERY_STATUS} value={r.status} /><b>{formatNumber(r.count)}</b></li>)}</ul>
-        </Card>
-        <Card title="بایسکل‌های موجود بر اساس مدل"><HBarList money={false} rows={data.bicycles_by_model.map((r: any) => ({ label: r.model, value: r.count, sub: "عدد" }))} /></Card>
-      </div>
-      <Card title="پرزه‌جات و لوازم" padded={false}>
-        <DataTable rows={data.products} rowClassName={(r) => (r.stock <= (r.min_stock ?? 0) ? "bg-red-50/50" : undefined)} columns={[
-          { key: "sku", header: "کد", render: (r) => <span className="ltr text-xs">{r.sku ?? ""}</span> },
-          { key: "name", header: "نام" },
-          { key: "category", header: "دسته" },
-          { key: "stock", header: "موجودی", align: "end", render: (r) => <b className={r.stock <= (r.min_stock ?? 0) ? "text-red-600" : ""}>{formatNumber(r.stock)} {r.unit ?? ""}</b> },
-          { key: "min_stock", header: "حداقل", align: "end", render: (r) => formatNumber(r.min_stock) },
-          ...(can("inventory.view_cost") ? [{ key: "purchase_price", header: "قیمت خرید", align: "end" as const, render: (r: any) => formatMoney(r.purchase_price) }] : []),
-          { key: "sale_price", header: "قیمت فروش", align: "end", render: (r) => formatMoney(r.sale_price) },
-        ]} />
-      </Card>
-      {printing && <TablePrint title="گزارش موجودی پرزه‌جات و لوازم" summary={[{ label: "ارزش فروش کل موجودی", value: formatMoney(data.stock_sale_value) }]}
-        columns={[
-          { header: "کد", cell: (r) => <span className="ltr">{r.sku ?? ""}</span> }, { header: "نام", cell: (r) => r.name },
-          { header: "موجودی", cell: (r) => `${formatNumber(r.stock)} ${r.unit ?? ""}` }, { header: "حداقل", cell: (r) => formatNumber(r.min_stock) },
-          { header: "قیمت فروش", cell: (r) => formatMoney(r.sale_price) },
-        ]} rows={data.products} />}
-    </div>
-  );
-}
-
-function WarrantyReport({ printing }: { printing: boolean }) {
-  const nav = useNavigate();
+function WindowsReport({ printing }: { printing: boolean }) {
+  const navigate = useNavigate();
   const [days, setDays] = useState(30);
-  const { data, loading, error } = useRpc<any>("reports.warranties", { days });
+  const { data, error, loading } = useRpc<any>("reports.windows", { days });
   if (loading && !data) return <Spinner />;
-  if (error || !data) return <ErrorBox message={error} />;
+  if (!data) return <ErrorBox message={error} />;
+  const warranty = data.expiring?.warranty ?? [];
+  const free = data.expiring?.free_service ?? [];
+
+  const columns = [
+    { key: "invoice_no", header: "فاکتور", render: (r: any) => <span className="ltr">{r.invoice_no}</span> },
+    { key: "owner_name", header: "مالک", render: (r: any) => r.owner_name ?? "—" },
+    { key: "owner_phone", header: "تلفن", render: (r: any) => <span className="ltr">{r.owner_phone ?? "—"}</span> },
+    {
+      key: "mc",
+      header: "موترسایکل",
+      render: (r: any) => (
+        <>
+          {r.mc_brand} {r.mc_model}
+          {r.mc_chassis_no && <span className="ms-2 text-xs text-slate-500 ltr">{r.mc_chassis_no}</span>}
+        </>
+      ),
+    },
+    { key: "end_date", header: "تاریخ ختم", render: (r: any) => formatDate(r.end_date) },
+    {
+      key: "left",
+      header: "باقی‌مانده",
+      render: (r: any) => {
+        const n = daysUntil(r.end_date);
+        return <span className={n <= 7 ? "font-semibold text-red-600" : "text-amber-700"}>{n >= 0 ? `${formatNumber(n)} روز` : "ختم شده"}</span>;
+      },
+    },
+  ];
+
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="گرانتی فعال" value={formatNumber(data.active)} />
-        <Kpi label="ختم شده" value={formatNumber(data.expired)} />
-        <Kpi label="باطل شده" value={formatNumber(data.voided)} />
-        <Kpi label="ادعاهای گرانتی (سرویس)" value={formatNumber(data.claims)} />
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Kpi label="فاکتورهای دارای گرانتی فعال" value={formatNumber(data.warranty_active)} />
+        <Kpi label="آچارکشی رایگان فعال" value={formatNumber(data.free_service_active)} />
+        <Kpi
+          label="بازه هشدار"
+          value={
+            <select
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+              className="rounded-lg border border-slate-300 px-2 py-1 text-base"
+              aria-label="بازه هشدار"
+            >
+              {[7, 30, 60, 90].map((n) => (
+                <option key={n} value={n}>
+                  {formatNumber(n)} روز
+                </option>
+              ))}
+            </select>
+          }
+        />
       </div>
-      <Card title="گرانتی‌های رو به ختم" actions={
-        <Select value={days} onChange={(e) => setDays(Number(e.target.value))} className="w-40">
-          {[7, 30, 60, 90, 180].map((d) => <option key={d} value={d}>{formatNumber(d)} روز آینده</option>)}
-        </Select>} padded={false}>
-        <DataTable rows={data.expiring} onRowClick={(r) => nav(`/warranties/${r.id}`)} empty="گرانتی رو به ختمی نیست" columns={[
-          { key: "warranty_no", header: "شماره", render: (r) => <span className="ltr">{r.warranty_no}</span> },
-          { key: "item_type", header: "نوع", render: (r) => ITEM_TYPES[r.item_type] },
-          { key: "serial", header: "سریال", render: (r) => <span className="ltr text-xs">{r.serial}</span> },
-          { key: "customer_name", header: "مشتری" },
-          { key: "customer_phone", header: "تلفن", render: (r) => <span className="ltr">{r.customer_phone}</span> },
-          { key: "end_date", header: "ختم", render: (r) => <>{formatDate(r.end_date)} <span className="text-xs text-slate-500">({formatNumber(daysUntil(r.end_date))} روز)</span></> },
-        ]} />
+
+      <Card title={`گرانتی‌هایی که در ${formatNumber(days)} روز آینده ختم می‌شوند`}>
+        <DataTable rows={warranty} columns={columns} onRowClick={(r) => navigate(`/invoices/${r.id}`)} empty="موردی نیست" />
       </Card>
-      {printing && <TablePrint title={`گرانتی‌های رو به ختم (${formatNumber(days)} روز آینده)`}
-        columns={[
-          { header: "شماره", cell: (r) => <span className="ltr">{r.warranty_no}</span> }, { header: "سریال", cell: (r) => <span className="ltr">{r.serial}</span> },
-          { header: "مشتری", cell: (r) => r.customer_name }, { header: "تلفن", cell: (r) => <span className="ltr">{r.customer_phone}</span> },
-          { header: "ختم", cell: (r) => formatDate(r.end_date) },
-        ]} rows={data.expiring} />}
-    </div>
-  );
-}
+      <Card title={`آچارکشی رایگانی که در ${formatNumber(days)} روز آینده ختم می‌شود`}>
+        <DataTable
+          rows={free}
+          columns={[
+            ...columns,
+            {
+              key: "used",
+              header: "مراجعه",
+              render: (r: any) => `${formatNumber(r.free_used ?? 0)} از ${formatNumber(r.free_service_visits ?? 0)}`,
+            },
+          ]}
+          onRowClick={(r) => navigate(`/invoices/${r.id}`)}
+          empty="موردی نیست"
+        />
+      </Card>
 
-function ServiceReport({ range }: { range: Range }) {
-  const { data, loading, error } = useRpc<any>("reports.service", { from: range.from, to: range.to });
-  if (loading && !data) return <Spinner />;
-  if (error || !data) return <ErrorBox message={error} />;
-  const s = data.summary;
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="سفارش‌های دریافت شده" value={formatNumber(s.count)} />
-        <Kpi label="درآمد سرویس (تحویل شده)" value={formatMoney(s.revenue)} />
-        <Kpi label="ادعای گرانتی" value={formatNumber(s.warranty_claims)} />
-        <Kpi label="میانگین زمان ترمیم" value={s.avg_days === null ? "—" : `${formatNumber(Math.round(s.avg_days * 10) / 10)} روز`} />
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="بر اساس وضعیت">
-          <ul className="space-y-2 text-sm">{data.by_status.map((r: any) => <li key={r.status} className="flex justify-between"><StatusBadge map={SERVICE_STATUS} value={r.status} /><b>{formatNumber(r.count)}</b></li>)}</ul>
-        </Card>
-        <Card title="بر اساس تخنیکار"><HBarList money={false} rows={data.by_technician.map((r: any) => ({ label: r.technician, value: r.count, sub: "سفارش" }))} /></Card>
-      </div>
-    </div>
-  );
-}
-
-export default function ReportsPage() {
-  const [tab, setTab] = useState<Tab>("sales");
-  const [preset, setPreset] = useState("30");
-  const [range, setRange] = useState<Range>(presetRange("30"));
-  const [printing, setPrinting] = useState(false);
-  useEffect(() => {
-    const after = () => setPrinting(false);
-    window.addEventListener("afterprint", after);
-    return () => window.removeEventListener("afterprint", after);
-  }, []);
-  const ranged = tab === "sales" || tab === "service";
-  const effective: Range = preset === "all" ? { from: "2000-01-01", to: todayIso() } : range;
-  return (
-    <div>
-      <PageHeader title="گزارش‌ها" subtitle="همه گزارش‌ها از دیتابیس محلی محاسبه می‌شوند و شامل تغییرات همگام‌شده از کمپیوترهای دیگر هستند."
-        actions={tab !== "service" && <Button icon={<Printer className="size-4" />} onClick={() => { setPrinting(true); printNow(); }}>چاپ گزارش</Button>} />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onChange={setTab} tabs={[
-          { value: "sales", label: "فروش" },
-          { value: "receivables", label: "باقی‌داری مشتریان" },
-          { value: "inventory", label: "موجودی گدام" },
-          { value: "warranties", label: "گرانتی" },
-          { value: "service", label: "سرویس و ترمیم" },
-        ]} />
-        {ranged && <DateRangeFilter preset={preset} range={range} onChange={(p, r) => { setPreset(p); setRange(r); }} />}
-      </div>
-      {tab === "sales" && <SalesReport range={effective} printing={printing} />}
-      {tab === "receivables" && <ReceivablesReport printing={printing} />}
-      {tab === "inventory" && <InventoryReport printing={printing} />}
-      {tab === "warranties" && <WarrantyReport printing={printing} />}
-      {tab === "service" && <ServiceReport range={effective} />}
+      {printing && (
+        <TablePrint
+          title={`گرانتی و آچارکشی رو به ختم (${formatNumber(days)} روز)`}
+          summary={[
+            { label: "گرانتی فعال", value: formatNumber(data.warranty_active) },
+            { label: "آچارکشی فعال", value: formatNumber(data.free_service_active) },
+          ]}
+          columns={[
+            { header: "فاکتور", cell: (r: any) => r.invoice_no },
+            { header: "مالک", cell: (r: any) => r.owner_name ?? "—" },
+            { header: "تلفن", cell: (r: any) => r.owner_phone ?? "—" },
+            { header: "موترسایکل", cell: (r: any) => `${r.mc_brand ?? ""} ${r.mc_model ?? ""} ${r.mc_chassis_no ?? ""}` },
+            { header: "تاریخ ختم", cell: (r: any) => formatDate(r.end_date) },
+          ]}
+          rows={[...warranty, ...free]}
+        />
+      )}
     </div>
   );
 }

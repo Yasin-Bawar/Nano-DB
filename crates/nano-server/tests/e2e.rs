@@ -54,6 +54,7 @@ fn desktop() -> Api {
     Api::open_memory(
         Arc::new(MemoryStore::default()),
         Box::new(|url, tok| Ok(Box::new(HttpTransport::new(url, tok)?) as Box<dyn Transport>)),
+        nano_server::routes::SERVES,
     )
     .unwrap()
 }
@@ -118,31 +119,47 @@ fn second_computer_receives_store_data() {
     assert_eq!(err.code, "DEVICE_UNAUTHORIZED");
 }
 
+/// Two computers write an invoice for the same motorcycle while offline. The
+/// chassis number is unique on the server, so the second one is refused rather
+/// than quietly creating two owners for one machine.
 #[test]
-fn same_bicycle_sold_offline_on_two_computers() {
+fn same_motorcycle_invoiced_offline_on_two_computers() {
     let server = require_server!();
     let (a, ta, b, tb) = two_computers(&server);
-    let bike = call(&a, &ta, "bicycles.save", json!({ "row": { "brand": "NANO", "model": "E1", "frame_serial": "DUP-1", "sale_price": 50000, "warranty_months": 12, "status": "in_stock" } }));
-    call(&a, &ta, "sync.run", json!({}));
     call(&b, &tb, "sync.run", json!({}));
-    let cust_b = call(&b, &tb, "customers.list", json!({}))["rows"][0]["id"].clone();
-    let cust_a = cust_b.clone();
-    // Both computers sell the bicycle while "offline" (before syncing).
-    call(&a, &ta, "sales.create", json!({ "customer_id": cust_a, "items": [{ "item_type": "bicycle", "item_id": bike["id"], "unit_price": 50000 }] }));
-    let sale_b = call(&b, &tb, "sales.create", json!({ "customer_id": cust_b, "items": [{ "item_type": "bicycle", "item_id": bike["id"], "unit_price": 50000 }] }));
+    let cust = call(&b, &tb, "customers.list", json!({}))["rows"][0]["id"].clone();
+
+    let row = json!({ "amount": 50_000, "amount_usd": 700.0, "exchange_rate": 71.5,
+        "mc_brand": "نانو", "mc_model": "E1", "mc_chassis_no": "DUP-1", "bat_warranty_months": 12 });
+    call(&a, &ta, "invoices.create", json!({ "customer_id": cust, "row": row }));
+    let mine = call(&b, &tb, "invoices.create", json!({ "customer_id": cust, "row": row }));
+    let mine_id = mine["invoice"]["id"].as_str().unwrap().to_string();
+
     call(&a, &ta, "sync.run", json!({}));
     let r = call(&b, &tb, "sync.run", json!({}));
     assert!(r["report"]["conflicts"].as_i64().unwrap() + r["report"]["rejected"].as_i64().unwrap() >= 1, "{r}");
+
     let conflicts = call(&b, &tb, "sync.conflicts", json!({}));
-    let c = conflicts.as_array().unwrap().iter().find(|c| c["local_rows"].as_array().unwrap().iter().any(|r| r["entity"] == json!("sales"))).unwrap().clone();
-    // Local sale still visible until resolved (never silently deleted).
-    assert!(b.call(Some(&tb), "sales.get", json!({ "id": sale_b["sale"]["id"] })).is_ok());
+    let c = conflicts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["local_rows"].as_array().unwrap().iter().any(|r| r["entity"] == json!("invoices")))
+        .unwrap()
+        .clone();
+    assert!(c["message"].as_str().unwrap().contains("شاسی"), "{c}");
+    // The refused invoice stays visible until a human decides: never deleted.
+    assert!(b.call(Some(&tb), "invoices.get", json!({ "id": mine_id })).is_ok());
+
     call(&b, &tb, "sync.resolve", json!({ "id": c["id"], "resolution": "server" }));
     call(&b, &tb, "sync.run", json!({}));
-    assert_eq!(b.call(Some(&tb), "sales.get", json!({ "id": sale_b["sale"]["id"] })).unwrap_err().code, "NOT_FOUND");
-    let bike_b = call(&b, &tb, "bicycles.get", json!({ "id": bike["id"] }));
-    assert_eq!(bike_b["bicycle"]["status"], json!("sold"));
-    assert_eq!(bike_b["sale"]["invoice_no"].as_str().unwrap().split('-').nth(1), Some("D01"));
+    assert_eq!(b.call(Some(&tb), "invoices.get", json!({ "id": mine_id })).unwrap_err().code, "NOT_FOUND");
+
+    // B now sees the one invoice the shop really issued, numbered by computer A.
+    let found = call(&b, &tb, "invoices.lookup", json!({ "q": "DUP-1" }));
+    assert_eq!(found["rows"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["rows"][0]["invoice_no"].as_str().unwrap().split('-').nth(1), Some("D01"));
+    assert_eq!(call(&b, &tb, "sync.status", json!({}))["conflicts"], json!(0));
 }
 
 #[test]
@@ -166,23 +183,37 @@ fn concurrent_customer_edit_conflict_keep_mine() {
     assert_eq!(call(&b, &tb, "sync.status", json!({}))["conflicts"], json!(0));
 }
 
+/// Both computers record a free tune-up for the same motorcycle while offline.
+/// Visits are separate rows, so the two merge instead of fighting, and both
+/// computers end up agreeing on how many free visits are left.
 #[test]
-fn stock_ledger_merges_offline_sales() {
+fn free_service_visits_merge_from_both_computers() {
     let server = require_server!();
     let (a, ta, b, tb) = two_computers(&server);
-    let p = call(&a, &ta, "products.save", json!({ "row": { "name": "قفل", "sku": "LCK", "sale_price": 400 }, "opening_stock": 5 }));
+    let cust = call(&a, &ta, "customers.list", json!({}))["rows"][0]["id"].clone();
+    let inv = call(
+        &a,
+        &ta,
+        "invoices.create",
+        json!({ "customer_id": cust, "row": { "amount": 80_000, "mc_brand": "نانو", "mc_model": "E1",
+                "mc_chassis_no": "MRG-1", "free_service_visits": 3 } }),
+    );
+    let id = inv["invoice"]["id"].as_str().unwrap().to_string();
     call(&a, &ta, "sync.run", json!({}));
     call(&b, &tb, "sync.run", json!({}));
-    let cust = call(&a, &ta, "customers.list", json!({}))["rows"][0]["id"].clone();
-    for (api, t) in [(&a, &ta), (&b, &tb)] {
-        call(api, t, "sales.create", json!({ "customer_id": cust, "items": [{ "item_type": "product", "item_id": p["id"], "quantity": 1, "unit_price": 400 }], "payment": { "amount": 400 } }));
+
+    for (api, t, what) in [(&a, &ta, "آچارکشی اول"), (&b, &tb, "آچارکشی دوم")] {
+        call(api, t, "invoices.add_visit", json!({ "invoice_id": id, "work_done": what }));
     }
     call(&a, &ta, "sync.run", json!({}));
     call(&b, &tb, "sync.run", json!({}));
     call(&a, &ta, "sync.run", json!({}));
+
     for (api, t) in [(&a, &ta), (&b, &tb)] {
-        assert_eq!(call(api, t, "products.list", json!({}))[0]["stock"], json!(3));
-        assert_eq!(call(api, t, "sales.list", json!({})).as_array().unwrap().len(), 2);
+        let got = call(api, t, "invoices.get", json!({ "id": id }));
+        assert_eq!(got["invoice"]["free_used"], json!(2), "{got}");
+        assert_eq!(got["invoice"]["free_remaining"], json!(1));
+        assert_eq!(got["visits"].as_array().unwrap().len(), 2);
         assert_eq!(call(api, t, "sync.status", json!({}))["conflicts"], json!(0));
     }
 }
@@ -271,18 +302,22 @@ fn server_restored_from_older_backup_is_detected_and_refilled() {
     let backup_seq = server_sql(&server, "SELECT 1");
 
     // Work done after the backup, synchronized to both computers.
-    let battery = call(&a, &ta, "batteries.save", json!({ "row": { "brand": "Volta", "serial": "BT-R1", "chemistry": "lithium_ion",
-        "voltage": 48.0, "capacity_ah": 20.0, "sale_price": 20000, "warranty_months": 6, "status": "in_stock" } }));
-    let bike = call(&a, &ta, "bicycles.save", json!({ "row": { "brand": "NANO", "model": "E1", "frame_serial": "RST-1",
-        "sale_price": 50000, "warranty_months": 12, "status": "in_stock", "battery_id": battery["id"] } }));
     let cust = call(&a, &ta, "customers.save", json!({ "row": { "full_name": "کریم", "phone": "0700333444" } }));
+    let inv = call(&a, &ta, "invoices.create", json!({ "customer_id": cust["id"], "row": { "amount": 50_000,
+        "mc_brand": "نانو", "mc_model": "E1", "mc_chassis_no": "RST-1", "bat_warranty_months": 12,
+        "bat_brand": "Volta", "bat_serial": "BT-R1", "bat_chemistry": "lithium_ion", "bat_voltage": 48.0 } }));
+    let invoice_id = inv["invoice"]["id"].as_str().unwrap().to_string();
+    // An image too, so the recovery has to carry a large row as well.
+    call(&a, &ta, "attachments.put", json!({ "owner_entity": "invoices", "owner_id": invoice_id,
+        "kind": "invoice_paper", "mime": "image/jpeg", "data": "/9j/4AAQSkZJRg==" }));
     call(&a, &ta, "sync.run", json!({}));
     call(&b, &tb, "sync.run", json!({}));
     assert_eq!(call(&b, &tb, "customers.list", json!({}))["total"], json!(2));
 
     // Restore the old backup: everything after `backup_seq` disappears from the server.
-    let tables = ["audit_logs", "service_orders", "warranties", "payments", "sale_items", "sales", "stock_movements",
-        "products", "batteries", "bicycles", "customers", "settings", "users"];
+    // Children before parents, so the deletes work even with deferred keys.
+    let tables = ["audit_logs", "attachments", "free_service_visits", "ownership_transfers", "invoices",
+        "customers", "settings", "users"];
     let mut sql = String::from("BEGIN; SET CONSTRAINTS ALL DEFERRED;");
     for t in tables {
         sql.push_str(&format!("DELETE FROM {t} WHERE server_seq > {backup_seq};"));
@@ -320,8 +355,10 @@ fn server_restored_from_older_backup_is_detected_and_refilled() {
     call(&b, &tb, "sync.run", json!({}));
     call(&a, &ta, "sync.run", json!({}));
     assert_eq!(call(&a, &ta, "customers.list", json!({}))["total"], json!(3));
-    let bike_a = call(&a, &ta, "bicycles.get", json!({ "id": bike["id"] }));
-    assert_eq!(bike_a["bicycle"]["battery_id"], battery["id"], "{bike_a}");
+    // The invoice and its scan went back up to the server and down to B.
+    let on_b = call(&b, &tb, "invoices.get", json!({ "id": invoice_id }));
+    assert_eq!(on_b["invoice"]["mc_chassis_no"], json!("RST-1"), "{on_b}");
+    assert_eq!(on_b["attachments"].as_array().unwrap().len(), 1, "{on_b}");
     // A further edit on A reaches B (versions agree after recovery).
     call(&a, &ta, "customers.save", json!({ "row": { "id": cust["id"], "full_name": "کریم احمدی", "phone": "0700333444" } }));
     call(&a, &ta, "sync.run", json!({}));

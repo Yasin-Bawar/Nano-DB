@@ -31,6 +31,43 @@ pub struct Config {
     pub bootstrap_token: Option<String>,
 }
 
+/// Read `KEY=value` lines from a file into the process environment.
+///
+/// Only keys that are not already set are filled in, so a real environment
+/// variable — the way a service manager or a container passes secrets — always
+/// beats the file. Returns the path if one was read.
+///
+/// Deliberately small: no interpolation, no `export` prefixes, no multi-line
+/// values. A database URL and a token do not need them, and a half-understood
+/// dotenv dialect is worse than an obvious one.
+pub fn load_env_file() -> Option<String> {
+    let path = std::env::var("NANO_ENV_FILE").unwrap_or_else(|_| ".env".into());
+    let text = std::fs::read_to_string(&path).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().trim_start_matches("export ").trim();
+        if key.is_empty() {
+            continue;
+        }
+        // Strip one layer of matching quotes, so a password with a `#` in it
+        // can be written plainly.
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+            .unwrap_or(value);
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, value);
+        }
+    }
+    Some(path)
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let database_url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required".to_string())?;

@@ -12,14 +12,19 @@
 
 use std::net::SocketAddr;
 
-use nano_server::{build_state, router, Config};
+use nano_server::{build_state, load_env_file, router, Config};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
+    // Before the logger, so RUST_LOG can live in the file too.
+    let env_file = load_env_file();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,tower_http=info")))
         .init();
+    if let Some(path) = env_file {
+        tracing::info!("read configuration from {path}");
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("serve");
     if cmd == "gen-token" {

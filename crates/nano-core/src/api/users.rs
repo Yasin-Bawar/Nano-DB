@@ -253,13 +253,24 @@ pub fn reset_password(api: &Api, conn: &Connection, ctx: &Ctx, params: Value) ->
     Ok(json!({ "ok": true }))
 }
 
-pub fn catalog() -> ApiResult<Value> {
-    let roles: Vec<Value> = [Role::Admin, Role::Sales, Role::Technician]
+/// The roles and permissions this application can grant. Scoped to the
+/// application's own domain so the sales employee editor never offers warehouse
+/// permissions, and the other way round.
+pub fn catalog(domain: nano_shared::Domain) -> ApiResult<Value> {
+    let roles: Vec<Value> = Role::for_domain(domain)
         .iter()
-        .map(|r| json!({ "role": r.as_str(), "permissions": r.default_permissions().iter().map(|p| p.as_str()).collect::<Vec<_>>() }))
+        .map(|r| {
+            let perms: Vec<&str> = r
+                .default_permissions()
+                .iter()
+                .filter(|p| p.domain().belongs_to(domain))
+                .map(|p| p.as_str())
+                .collect();
+            json!({ "role": r.as_str(), "permissions": perms })
+        })
         .collect();
     Ok(json!({
-        "permissions": Permission::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+        "permissions": Permission::for_domain(domain).iter().map(|p| p.as_str()).collect::<Vec<_>>(),
         "roles": roles,
     }))
 }

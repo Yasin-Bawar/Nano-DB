@@ -28,6 +28,11 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       NANO_TEST_DATABASE_URL: postgres://nano:nano@localhost:5432/nano_test
+      # The warehouse application's PostgreSQL half (db/supabase/migrations)
+      # runs against the same server. `nano` owns the cluster here, so it can
+      # create the `anon`/`authenticated` roles Supabase provides and the
+      # migrations grant to.
+      NANO_SUPABASE_TEST_URL: postgres://nano:nano@localhost:5432/nano_test
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +59,24 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  parts-frontend:
+    name: Parts frontend (types, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/parts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/parts/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   windows:
     name: Windows desktop build check
     runs-on: windows-latest
@@ -65,13 +88,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - name: Build frontend
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/parts/package-lock.json
+      - name: Build sales frontend
         working-directory: apps/desktop
         run: |
           npm ci
           npm run build
-      - name: Check desktop crate
-        run: cargo check --locked -p nano-desktop
+      - name: Build parts frontend
+        working-directory: apps/parts
+        run: |
+          npm ci
+          npm run build
+      - name: Check both desktop crates
+        run: cargo check --locked -p nano-desktop -p nano-parts
       - name: Core tests on Windows (keyring, SQLCipher)
         run: cargo test --locked -p nano-core

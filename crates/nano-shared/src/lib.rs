@@ -10,8 +10,8 @@ pub mod models;
 pub mod permissions;
 pub mod sync;
 
-pub use entities::{entity, Col, ColKind, EntityDef, ENTITIES};
-pub use models::{validate_row, ValidationError};
+pub use entities::{entities_for, entity, Col, ColKind, Domain, EntityDef, ENTITIES};
+pub use models::{validate_row, ValidationError, MAX_ATTACHMENT_BASE64};
 pub use permissions::{Permission, Role};
 
 /// Version of the sync protocol. Bumped on breaking wire changes.

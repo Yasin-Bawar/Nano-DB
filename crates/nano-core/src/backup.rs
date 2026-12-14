@@ -199,7 +199,7 @@ pub fn restore(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> {
         }
     }
     // 2. Switch to an in-memory connection so the database file can be moved.
-    let old = std::mem::replace(&mut *conn, db::open_memory()?);
+    let old = std::mem::replace(&mut *conn, db::open_memory(api.domain)?);
     let _ = old.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     drop(old);
     let kept = paths.data_dir.join(format!("nano.db.before-restore-{stamp}"));
@@ -212,13 +212,13 @@ pub fn restore(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     }
     std::fs::rename(&tmp, &paths.db_path)?;
     // 3. Reopen. The device identity of this computer is preserved.
-    let new_conn = match db::open(&paths.db_path, &device_key) {
+    let new_conn = match db::open(&paths.db_path, &device_key, api.domain) {
         Ok(c) => c,
         Err(e) => {
             // Roll back to the previous database.
             let _ = std::fs::rename(&paths.db_path, paths.data_dir.join(format!("restore-failed-{stamp}.db")));
             std::fs::rename(&kept, &paths.db_path)?;
-            *conn = db::open(&paths.db_path, &device_key)?;
+            *conn = db::open(&paths.db_path, &device_key, api.domain)?;
             return Err(e);
         }
     };

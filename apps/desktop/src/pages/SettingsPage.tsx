@@ -4,6 +4,7 @@ import { Archive, Download, FolderOpen, KeyRound, RotateCcw, Save, ShieldCheck }
 import { useAuth } from "../context/AuthContext";
 import { ApiError, isTauri, rpc } from "../lib/api";
 import { useRpc } from "../lib/hooks";
+import { updateErrorMessage } from "../lib/updater";
 import { formatBytes, formatDateTime, formatNumber } from "../lib/format";
 import { DataTable } from "../components/DataTable";
 import { ConfirmDialog, Modal } from "../components/Modal";
@@ -27,7 +28,8 @@ function StoreSettings() {
     setBusy(true);
     setErr(null);
     try {
-      const keys = ["store_name", "store_phone", "store_address", "invoice_footer", "warranty_terms_bicycle", "warranty_terms_battery", "currency_label"];
+      const keys = ["store_name", "store_phone", "store_address", "warranty_terms_motorcycle",
+        "warranty_terms_battery", "free_service_terms", "free_service_months", "free_service_visits", "currency_label"];
       const values = Object.fromEntries(keys.map((k) => [k, v[k] ?? ""]));
       setV(await rpc("settings.save", { values }));
       toast.success("تنظیمات ذخیره شد و به کمپیوترهای دیگر ارسال می‌شود");
@@ -45,9 +47,11 @@ function StoreSettings() {
         <Field label="نام فروشگاه" required error={err?.field === "store_name" ? err.message : null}><Input value={v.store_name ?? ""} onChange={(e) => set("store_name", e.target.value)} disabled={!editable} /></Field>
         <Field label="شماره تماس"><Input value={v.store_phone ?? ""} onChange={(e) => set("store_phone", e.target.value)} className="ltr text-left" disabled={!editable} /></Field>
         <Field label="آدرس" className="md:col-span-2"><Input value={v.store_address ?? ""} onChange={(e) => set("store_address", e.target.value)} disabled={!editable} /></Field>
-        <Field label="متن پایین فاکتور" className="md:col-span-2"><Textarea value={v.invoice_footer ?? ""} onChange={(e) => set("invoice_footer", e.target.value)} disabled={!editable} /></Field>
-        <Field label="شرایط گرانتی بایسکل" hint="روی کارت گرانتی‌های جدید چاپ می‌شود" className="md:col-span-2"><Textarea value={v.warranty_terms_bicycle ?? ""} onChange={(e) => set("warranty_terms_bicycle", e.target.value)} disabled={!editable} /></Field>
-        <Field label="شرایط گرانتی بتری" className="md:col-span-2"><Textarea value={v.warranty_terms_battery ?? ""} onChange={(e) => set("warranty_terms_battery", e.target.value)} disabled={!editable} /></Field>
+        <Field label="مدت آچارکشی رایگان (ماه)" hint="پیش‌فرض فاکتور جدید"><Input value={v.free_service_months ?? ""} onChange={(e) => set("free_service_months", e.target.value)} className="ltr text-left" disabled={!editable} /></Field>
+        <Field label="تعداد مراجعه رایگان" hint="پیش‌فرض فاکتور جدید"><Input value={v.free_service_visits ?? ""} onChange={(e) => set("free_service_visits", e.target.value)} className="ltr text-left" disabled={!editable} /></Field>
+        <Field label="شرایط گرانتی موترسایکل" hint="برای سابقه فروشگاه نگهداری می‌شود" className="md:col-span-2"><Textarea value={v.warranty_terms_motorcycle ?? ""} onChange={(e) => set("warranty_terms_motorcycle", e.target.value)} disabled={!editable} /></Field>
+        <Field label="شرایط گرانتی باتری" hint="روی کارت گرانتی چاپ می‌شود" className="md:col-span-2"><Textarea value={v.warranty_terms_battery ?? ""} onChange={(e) => set("warranty_terms_battery", e.target.value)} disabled={!editable} /></Field>
+        <Field label="شرایط آچارکشی رایگان" hint="روی فاکتور چاپ می‌شود" className="md:col-span-2"><Textarea value={v.free_service_terms ?? ""} onChange={(e) => set("free_service_terms", e.target.value)} disabled={!editable} /></Field>
       </div>
       {editable && <Button className="mt-4" variant="primary" icon={<Save className="size-4" />} loading={busy} onClick={save}>ذخیره</Button>}
     </Card>
@@ -237,8 +241,11 @@ function UpdateSettings() {
       setUpdate(u);
       setState(u ? "available" : "none");
     } catch (e: any) {
-      setState("idle");
-      toast.error(`بررسی به‌روزرسانی ممکن نشد: ${e?.message ?? e}`);
+      // A feed with no release yet is not a failure: it means nothing newer
+      // exists, which is what "none" already tells the person.
+      const message = updateErrorMessage(e);
+      setState(message ? "idle" : "none");
+      if (message) toast.error(message);
     }
   };
   const install = async () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./components/Toast";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { Spinner } from "./components/ui";
 import { errorMessage, rpc } from "./lib/api";
 import AppLayout from "./layout/AppLayout";
@@ -9,19 +10,13 @@ import LoginPage from "./pages/LoginPage";
 import SetupPage from "./pages/SetupPage";
 import BootErrorPage from "./pages/BootErrorPage";
 import DashboardPage from "./pages/DashboardPage";
+import NewInvoicePage from "./pages/NewInvoicePage";
+import InvoicesPage from "./pages/InvoicesPage";
+import InvoiceDetailPage from "./pages/InvoiceDetailPage";
 import CustomersPage from "./pages/CustomersPage";
+import RepairsPage from "./pages/RepairsPage";
+import RepairDetailPage from "./pages/RepairDetailPage";
 import CustomerDetailPage from "./pages/CustomerDetailPage";
-import BicyclesPage from "./pages/BicyclesPage";
-import BatteriesPage from "./pages/BatteriesPage";
-import ProductsPage from "./pages/ProductsPage";
-import SalesPage from "./pages/SalesPage";
-import NewSalePage from "./pages/NewSalePage";
-import SaleDetailPage from "./pages/SaleDetailPage";
-import PaymentsPage from "./pages/PaymentsPage";
-import WarrantiesPage from "./pages/WarrantiesPage";
-import WarrantyDetailPage from "./pages/WarrantyDetailPage";
-import ServicePage from "./pages/ServicePage";
-import ServiceDetailPage from "./pages/ServiceDetailPage";
 import ReportsPage from "./pages/ReportsPage";
 import EmployeesPage from "./pages/EmployeesPage";
 import SyncPage from "./pages/SyncPage";
@@ -34,6 +29,22 @@ export interface AppStatus {
   store_name: string;
   version: string;
   device: { id: string; name: string; code: string; registered: boolean; server_url: string | null };
+}
+
+/**
+ * Writing a factor is what the application is for, so it is the landing page
+ * rather than a dashboard. A technician cannot write one, so he starts on the
+ * list he does use instead of a permission-denied screen.
+ */
+function Home() {
+  const { user, can } = useAuth();
+  if (can("sales.create")) return <NewInvoicePage />;
+  // A repair bench starts on its own list rather than on a sales page.
+  if (user?.role === "battery_tech") return <Navigate to="/repairs/battery" replace />;
+  if (user?.role === "motorcycle_tech") return <Navigate to="/repairs/motorcycle" replace />;
+  if (can("repairs.view") && !can("sales.view")) return <Navigate to="/repairs/motorcycle" replace />;
+  if (can("sales.view")) return <Navigate to="/invoices" replace />;
+  return <DashboardPage />;
 }
 
 function Shell() {
@@ -62,20 +73,15 @@ function Shell() {
   return (
     <Routes>
       <Route element={<AppLayout status={status} />}>
-        <Route index element={<DashboardPage />} />
+        <Route index element={<Home />} />
+        <Route path="invoices" element={<RequirePermission p="sales.view"><InvoicesPage /></RequirePermission>} />
+        <Route path="invoices/:id" element={<RequirePermission p="sales.view"><InvoiceDetailPage /></RequirePermission>} />
         <Route path="customers" element={<RequirePermission p="customers.view"><CustomersPage /></RequirePermission>} />
+        <Route path="repairs/battery" element={<RequirePermission p="repairs.view"><RepairsPage kind="battery" /></RequirePermission>} />
+        <Route path="repairs/motorcycle" element={<RequirePermission p="repairs.view"><RepairsPage kind="motorcycle" /></RequirePermission>} />
+        <Route path="repairs/:id" element={<RequirePermission p="repairs.view"><RepairDetailPage /></RequirePermission>} />
         <Route path="customers/:id" element={<RequirePermission p="customers.view"><CustomerDetailPage /></RequirePermission>} />
-        <Route path="bicycles" element={<RequirePermission p="inventory.view"><BicyclesPage /></RequirePermission>} />
-        <Route path="batteries" element={<RequirePermission p="inventory.view"><BatteriesPage /></RequirePermission>} />
-        <Route path="products" element={<RequirePermission p="inventory.view"><ProductsPage /></RequirePermission>} />
-        <Route path="sales" element={<RequirePermission p="sales.view"><SalesPage /></RequirePermission>} />
-        <Route path="sales/new" element={<RequirePermission p="sales.create"><NewSalePage /></RequirePermission>} />
-        <Route path="sales/:id" element={<RequirePermission p="sales.view"><SaleDetailPage /></RequirePermission>} />
-        <Route path="payments" element={<RequirePermission p="payments.view"><PaymentsPage /></RequirePermission>} />
-        <Route path="warranties" element={<RequirePermission p="warranties.view"><WarrantiesPage /></RequirePermission>} />
-        <Route path="warranties/:id" element={<RequirePermission p="warranties.view"><WarrantyDetailPage /></RequirePermission>} />
-        <Route path="service" element={<RequirePermission p="service.view"><ServicePage /></RequirePermission>} />
-        <Route path="service/:id" element={<RequirePermission p="service.view"><ServiceDetailPage /></RequirePermission>} />
+        <Route path="dashboard" element={<DashboardPage />} />
         <Route path="reports" element={<RequirePermission p="reports.view"><ReportsPage /></RequirePermission>} />
         <Route path="employees" element={<RequirePermission p="users.manage"><EmployeesPage /></RequirePermission>} />
         <Route path="sync" element={<SyncPage />} />
@@ -94,6 +100,9 @@ export default function App() {
         <HashRouter>
           <Shell />
         </HashRouter>
+        {/* Outside the router and outside the login gate: a required update
+            applies to whoever opens the application, signed in or not. */}
+        <UpdatePrompt />
       </AuthProvider>
     </ToastProvider>
   );

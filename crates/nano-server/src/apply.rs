@@ -52,13 +52,9 @@ fn friendly_db_error(e: &tokio_postgres::Error) -> String {
     if let Some(db) = e.as_db_error() {
         let c = db.constraint().unwrap_or("");
         return match c {
-            "bicycles_frame_serial_uq" => "بایسکل دیگری با این شماره شاسی در سرور ثبت شده است".into(),
-            "batteries_serial_uq" => "بتری دیگری با این شماره سریال در سرور ثبت شده است".into(),
-            "products_sku_uq" => "جنس دیگری با این کد در سرور ثبت شده است".into(),
+            "invoices_chassis_uq" => "برای این شماره شاسی در سرور قبلاً فاکتور صادر شده است".into(),
             "users_username_uq" => "این نام کاربری در سرور قبلاً ثبت شده است".into(),
-            "sales_invoice_no_uq" | "payments_receipt_no_uq" | "warranties_no_uq" | "service_orders_no_uq" => {
-                "شماره سند تکراری است (کد دستگاه را بررسی کنید)".into()
-            }
+            "invoices_invoice_no_uq" => "شماره فاکتور تکراری است (کد دستگاه را بررسی کنید)".into(),
             _ if db.code().code().starts_with("23") => format!("قواعد یکپارچگی داده رعایت نشده است ({c})"),
             _ => format!("خطای پایگاه داده: {}", db.message()),
         };
@@ -69,22 +65,20 @@ fn friendly_db_error(e: &tokio_postgres::Error) -> String {
 /// Business rules that need the central data set.
 async fn check_business_rules(tx: &Transaction<'_>, group: &ChangeGroup) -> Result<Option<String>, tokio_postgres::Error> {
     for c in &group.changes {
-        if c.entity == "sale_items" {
-            let item_type = c.row.get("item_type").and_then(Value::as_str).unwrap_or("");
-            let item_id = c.row.get("item_id").and_then(Value::as_str).unwrap_or("");
-            if matches!(item_type, "bicycle" | "battery") {
-                let n: i64 = tx
-                    .query_one(
-                        "SELECT count(*) FROM sale_items i JOIN sales s ON s.id = i.sale_id
-                         WHERE i.item_type = $1 AND i.item_id::text = $2 AND s.status = 'completed' AND NOT s.deleted AND NOT i.deleted",
-                        &[&item_type, &item_id],
-                    )
-                    .await?
-                    .get(0);
-                if n > 1 {
-                    let serial = c.row.get("description").and_then(Value::as_str).unwrap_or("");
-                    return Ok(Some(format!("این جنس قبلاً توسط کمپیوتر دیگری فروخته شده است: {serial}")));
-                }
+        // An attachment names its owner by id but cannot carry a foreign key,
+        // because the owner is either a customer or an invoice. Checking it
+        // here keeps orphan images out of the central database.
+        if c.entity == "attachments" {
+            let owner_entity = c.row.get("owner_entity").and_then(Value::as_str).unwrap_or("");
+            let owner_id = c.row.get("owner_id").and_then(Value::as_str).unwrap_or("");
+            let sql = match owner_entity {
+                "customers" => "SELECT count(*) FROM customers WHERE id::text = $1",
+                "invoices" => "SELECT count(*) FROM invoices WHERE id::text = $1",
+                _ => return Ok(Some("نوع مالک تصویر معتبر نیست".into())),
+            };
+            let n: i64 = tx.query_one(sql, &[&owner_id]).await?.get(0);
+            if n == 0 {
+                return Ok(Some("رکورد مربوط به این تصویر در سرور پیدا نشد".into()));
             }
         }
         if c.entity == "users" {
@@ -116,8 +110,13 @@ async fn apply_inner(
     let mut applied = Vec::new();
     let mut local_chain = Vec::new();
     for c in &group.changes {
-        let Some(def) = entity(&c.entity) else {
-            return Ok(Outcome::Rejected(format!("نوع رکورد ناشناخته: {}", c.entity), touched));
+        // An entity this server does not serve is as unknown as one that does
+        // not exist: the registry knows the warehouse tables, but this database
+        // has none of them, so accepting the row would fail the whole request
+        // instead of rejecting one group.
+        let def = match entity(&c.entity) {
+            Some(def) if def.domain.belongs_to(crate::routes::SERVES) => def,
+            _ => return Ok(Outcome::Rejected(format!("نوع رکورد ناشناخته: {}", c.entity), touched)),
         };
         let Some(obj) = c.row.as_object() else {
             return Ok(Outcome::Rejected("رکورد نامعتبر".into(), touched));

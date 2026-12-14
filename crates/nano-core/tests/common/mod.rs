@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use nano_core::keystore::MemoryStore;
 use nano_core::sync::{Transport, TransportFactory};
-use nano_core::{Api, ApiError, ApiResult};
+use nano_core::{Api, ApiError, ApiResult, Domain};
 use nano_shared::sync::*;
 use serde_json::{json, Value};
 
@@ -84,11 +84,22 @@ pub struct TestApp {
 }
 
 impl TestApp {
+    /// A NANO Sales computer with a store and an administrator.
     pub fn new() -> Self {
+        Self::for_domain(Domain::Sales, "NANO Kabul", "Counter-1")
+    }
+
+    /// A NANO Parts Manager computer: the same core, the warehouse half of the
+    /// registry.
+    pub fn warehouse() -> Self {
+        Self::for_domain(Domain::Stock, "گدام NANO", "Store-1")
+    }
+
+    pub fn for_domain(domain: Domain, store: &str, device: &str) -> Self {
         let server = Arc::new(FakeServer::default());
-        let api = Api::open_memory(Arc::new(MemoryStore::default()), factory(server.clone())).unwrap();
+        let api = Api::open_memory(Arc::new(MemoryStore::default()), factory(server.clone()), domain).unwrap();
         api.call(None, "setup.create_store", json!({
-            "store_name": "NANO Kabul", "device_name": "Counter-1",
+            "store_name": store, "device_name": device,
             "admin_username": "Admin", "admin_full_name": "مدیر", "admin_password": "admin1234"
         })).unwrap();
         let admin = login(&api, "admin", "admin1234");
@@ -103,22 +114,44 @@ impl TestApp {
         self.api.call(Some(token), method, params)
     }
 
+    /// The error a call is expected to fail with. Panics if it succeeded,
+    /// which is a real failure: a rule that does not refuse is not a rule.
+    pub fn call_err(&self, method: &str, params: Value) -> ApiError {
+        match self.call_as(&self.admin.clone(), method, params) {
+            Err(e) => e,
+            Ok(v) => panic!("{method} was allowed, but should have been refused: {v}"),
+        }
+    }
+
     pub fn customer(&self, name: &str) -> String {
         self.call("customers.save", json!({ "row": { "full_name": name, "phone": "0700123456" } }))["id"].as_str().unwrap().to_string()
     }
 
-    pub fn bicycle(&self, serial: &str, price: i64) -> String {
-        self.call("bicycles.save", json!({ "row": {
-            "brand": "NANO", "model": "City X", "color": "سیاه", "frame_serial": serial, "sale_price": price,
-            "purchase_price": price * 8 / 10, "warranty_months": 12, "status": "in_stock"
-        }}))["id"].as_str().unwrap().to_string()
+    /// A full invoice for one motorcycle and its battery. `chassis` identifies
+    /// the machine, so every fixture needs its own.
+    pub fn invoice(&self, chassis: &str, amount: i64) -> Value {
+        let customer = self.customer(&format!("خریدار {chassis}"));
+        self.call(
+            "invoices.create",
+            json!({ "customer_id": customer, "row": {
+                "amount": amount,
+                "mc_brand": "NANO", "mc_model": "City X", "mc_color": "سیاه",
+                "mc_chassis_no": chassis, "mc_motor_no": format!("M-{chassis}"),
+                "bat_brand": "Volta", "bat_serial": format!("BT-{chassis}"),
+                "bat_chemistry": "lithium_ion", "bat_voltage": 60.0, "bat_capacity_ah": 32.0,
+                "bat_count": 1, "bat_warranty_months": 6
+            }}),
+        )
     }
 
-    pub fn battery(&self, serial: &str, price: i64) -> String {
-        self.call("batteries.save", json!({ "row": {
-            "brand": "Volta", "serial": serial, "chemistry": "lithium_ion", "voltage": 48.0, "capacity_ah": 20.0,
-            "sale_price": price, "purchase_price": price * 8 / 10, "warranty_months": 6, "status": "in_stock"
-        }}))["id"].as_str().unwrap().to_string()
+    /// A one-pixel JPEG, enough to exercise the attachment path.
+    pub fn image(&self, owner_entity: &str, owner_id: &str, kind: &str) -> Value {
+        self.call(
+            "attachments.put",
+            json!({ "owner_entity": owner_entity, "owner_id": owner_id, "kind": kind,
+                    "mime": "image/jpeg", "data": "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+                    "width": 1, "height": 1 }),
+        )
     }
 }
 

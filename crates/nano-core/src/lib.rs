@@ -1,11 +1,16 @@
 //! NANO desktop core library.
 //!
-//! Everything the desktop application does lives here so it can be tested
+//! Everything a NANO desktop application does lives here so it can be tested
 //! without a window: the encrypted local database, authentication and
-//! sessions, role based permissions, the business operations (customers,
-//! inventory, sales, payments, warranties, service), reports, backups and the
-//! synchronization engine. The Tauri application is a thin shell around
+//! sessions, role based permissions, the business operations, reports, backups
+//! and the synchronization engine. A Tauri application is a thin shell around
 //! [`api::Api`].
+//!
+//! One core serves both applications. [`Domain`] picks which: `Domain::Sales`
+//! for NANO Sales (customers and invoices), `Domain::Stock` for NANO Parts
+//! Manager (the parts catalog and the stock ledger). The domain decides which
+//! half of the shared entity registry the local database materializes, so
+//! neither application carries the other's tables.
 
 pub mod api;
 pub mod auth;
@@ -20,3 +25,4 @@ pub mod writer;
 
 pub use api::Api;
 pub use error::{ApiError, ApiResult};
+pub use nano_shared::Domain;

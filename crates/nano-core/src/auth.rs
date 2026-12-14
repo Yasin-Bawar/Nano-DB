@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn lockout_after_failures() {
-        let conn = crate::db::open_memory().unwrap();
+        let conn = crate::db::open_memory(crate::Domain::Sales).unwrap();
         for _ in 0..MAX_FAILED_LOGINS {
             check_lockout(&conn, "ali").unwrap();
             record_failure(&conn, "ali").unwrap();

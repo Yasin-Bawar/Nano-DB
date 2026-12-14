@@ -15,8 +15,10 @@ interface Catalog { permissions: Permission[]; roles: { role: string; permission
 
 const ROLE_HELP: Record<string, string> = {
   admin: "دسترسی کامل به همه بخش‌ها، کارمندان، تنظیمات و پشتیبان‌گیری.",
-  sales: "فروش، مشتریان، دریافت پول و مشاهده گدام و گرانتی.",
-  technician: "سرویس و ترمیم، مشاهده مشتریان، گدام و گرانتی.",
+  sales: "ثبت فاکتور، مشتریان، انتقال مالکیت و پذیرش تعمیر.",
+  technician: "آچارکشی و تعمیرات؛ مشاهده مشتریان و فاکتورها بدون ثبت فاکتور.",
+  battery_tech: "فهرست تعمیر باتری: دیدن مشکلات، ثبت ترمیم و بستن کار.",
+  motorcycle_tech: "فهرست تعمیر موترسایکل: دیدن مشکلات، ثبت ترمیم و بستن کار.",
 };
 
 function UserForm({ open, user, catalog, onClose, onSaved }: { open: boolean; user: any | null; catalog: Catalog | null; onClose: () => void; onSaved: () => void }) {

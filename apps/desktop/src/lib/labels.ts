@@ -2,24 +2,6 @@ export type Tone = "green" | "amber" | "red" | "slate" | "blue" | "violet";
 
 type Label = { label: string; tone: Tone };
 
-export const BICYCLE_STATUS: Record<string, Label> = {
-  in_stock: { label: "موجود", tone: "green" },
-  reserved: { label: "رزرو", tone: "blue" },
-  sold: { label: "فروخته شده", tone: "slate" },
-  in_service: { label: "در ترمیم", tone: "amber" },
-  returned: { label: "مسترد شده", tone: "violet" },
-  written_off: { label: "از رده خارج", tone: "red" },
-};
-
-export const BATTERY_STATUS: Record<string, Label> = {
-  in_stock: { label: "موجود", tone: "green" },
-  installed: { label: "نصب روی بایسکل", tone: "blue" },
-  sold: { label: "فروخته شده", tone: "slate" },
-  in_service: { label: "در ترمیم", tone: "amber" },
-  returned: { label: "مسترد شده", tone: "violet" },
-  written_off: { label: "از رده خارج", tone: "red" },
-};
-
 export const CHEMISTRY: Record<string, string> = {
   lithium_ion: "لیتیم-آیون",
   lifepo4: "لیتیم فسفات (LiFePO4)",
@@ -28,63 +10,52 @@ export const CHEMISTRY: Record<string, string> = {
   other: "سایر",
 };
 
-export const SALE_STATUS: Record<string, Label> = {
+export const INVOICE_STATUS: Record<string, Label> = {
   completed: { label: "تکمیل شده", tone: "green" },
   voided: { label: "باطل شده", tone: "red" },
 };
 
-export const PAYMENT_STATUS: Record<string, Label> = {
-  valid: { label: "معتبر", tone: "green" },
-  voided: { label: "باطل شده", tone: "red" },
+/// Derived by the server from the stored expiry date.
+export const WARRANTY_STATE: Record<string, Label> = {
+  active: { label: "گرانتی فعال", tone: "green" },
+  expired: { label: "گرانتی ختم شده", tone: "slate" },
+  none: { label: "بدون گرانتی", tone: "slate" },
 };
 
-export const PAYMENT_METHODS: Record<string, string> = {
-  cash: "نقد",
-  bank: "بانک",
-  hawala: "حواله",
-  mobile: "پول موبایلی",
-  card: "کارت",
-  other: "سایر",
+/// Derived from the expiry date *and* how many free visits are left.
+export const FREE_SERVICE_STATE: Record<string, Label> = {
+  available: { label: "آچارکشی رایگان دارد", tone: "green" },
+  used_up: { label: "مراجعه‌ها تمام شده", tone: "amber" },
+  expired: { label: "مهلت ختم شده", tone: "slate" },
+  none: { label: "ندارد", tone: "slate" },
 };
 
-export const WARRANTY_STATUS: Record<string, Label> = {
-  active: { label: "فعال", tone: "green" },
-  expired: { label: "ختم شده", tone: "slate" },
-  void: { label: "باطل", tone: "red" },
-};
-
-export const SERVICE_STATUS: Record<string, Label> = {
-  received: { label: "دریافت شده", tone: "blue" },
-  diagnosing: { label: "در حال بررسی", tone: "violet" },
-  in_progress: { label: "در حال ترمیم", tone: "amber" },
-  waiting_parts: { label: "منتظر پرزه", tone: "amber" },
-  ready: { label: "آماده تحویل", tone: "green" },
-  delivered: { label: "تحویل داده شده", tone: "slate" },
-  cancelled: { label: "لغو شده", tone: "red" },
-};
-
-export const ITEM_TYPES: Record<string, string> = {
-  bicycle: "بایسکل برقی",
-  battery: "بتری",
-  product: "پرزه / لوازم",
-  service: "خدمات",
-};
-
-export const STOCK_REASONS: Record<string, string> = {
-  purchase: "خرید",
-  sale: "فروش",
-  sale_void: "ابطال فروش",
-  adjustment: "اصلاح موجودی",
-  service: "استفاده در ترمیم",
-  return: "مسترد",
-  damage: "خرابی",
-  opening: "موجودی اولیه",
+export const ATTACHMENT_KINDS: Record<string, string> = {
+  customer_photo: "عکس مشتری",
+  customer_id_card: "عکس تذکره",
+  invoice_paper: "عکس فاکتور کاغذی",
+  customer_fingerprint: "اثر انگشت",
 };
 
 export const ROLES: Record<string, string> = {
   admin: "مدیر",
   sales: "فروشنده",
   technician: "تخنیکار",
+  battery_tech: "تخنیکار باتری",
+  motorcycle_tech: "تخنیکار موترسایکل",
+};
+
+export const REPAIR_KIND: Record<string, string> = {
+  battery: "باتری",
+  motorcycle: "موترسایکل",
+};
+
+export const REPAIR_STATUS: Record<string, Label> = {
+  received: { label: "پذیرش شده", tone: "blue" },
+  in_progress: { label: "در حال ترمیم", tone: "amber" },
+  fixed: { label: "ترمیم شد", tone: "green" },
+  not_fixable: { label: "قابل ترمیم نیست", tone: "red" },
+  delivered: { label: "تحویل داده شد", tone: "slate" },
 };
 
 export const SYNC_STATE: Record<string, Label> = {
@@ -98,15 +69,12 @@ export const ENTITY_LABELS: Record<string, string> = {
   users: "کارمند",
   settings: "تنظیمات",
   customers: "مشتری",
-  bicycles: "بایسکل",
-  batteries: "بتری",
-  products: "جنس",
-  stock_movements: "تغییر موجودی",
-  sales: "فاکتور فروش",
-  sale_items: "قلم فاکتور",
-  payments: "پرداخت",
-  warranties: "گرانتی",
-  service_orders: "سفارش سرویس",
+  invoices: "فاکتور",
+  repair_jobs: "پذیرش تعمیر",
+  repair_problems: "مشکل تعمیر",
+  ownership_transfers: "انتقال مالکیت",
+  free_service_visits: "مراجعه آچارکشی",
+  attachments: "تصویر",
   audit_logs: "گزارش رویداد",
 };
 
@@ -122,20 +90,23 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "customers.created": "ثبت مشتری",
   "customers.updated": "ویرایش مشتری",
   "customers.deleted": "حذف مشتری",
-  "bicycles.created": "ثبت بایسکل",
-  "bicycles.updated": "ویرایش بایسکل",
-  "batteries.created": "ثبت بتری",
-  "batteries.updated": "ویرایش بتری",
-  "products.created": "ثبت جنس",
-  "products.updated": "ویرایش جنس",
-  "products.stock_adjusted": "تغییر موجودی",
-  "sales.created": "ثبت فاکتور",
-  "sales.voided": "ابطال فاکتور",
-  "payments.created": "ثبت پرداخت",
-  "payments.voided": "ابطال پرداخت",
-  "warranties.voided": "ابطال گرانتی",
-  "service.created": "ثبت سفارش سرویس",
-  "service.updated": "ویرایش سفارش سرویس",
+  "repairs.created": "پذیرش تعمیر",
+  "repairs.updated": "ویرایش پذیرش تعمیر",
+  "repairs.deleted": "حذف پذیرش تعمیر",
+  "repairs.problem_added": "افزودن مشکل",
+  "repairs.problem_deleted": "حذف مشکل",
+  "repairs.problem_fixed": "ترمیم مشکل",
+  "repairs.problem_reopened": "بازکردن دوباره مشکل",
+  "repairs.status_changed": "تغییر وضعیت تعمیر",
+  "invoices.created": "ثبت فاکتور",
+  "invoices.updated": "ویرایش فاکتور",
+  "invoices.voided": "ابطال فاکتور",
+  "invoices.ownership_transferred": "انتقال مالکیت",
+  "invoices.visit_added": "ثبت مراجعه آچارکشی",
+  "invoices.visit_updated": "ویرایش مراجعه",
+  "invoices.visit_deleted": "حذف مراجعه",
+  "attachments.saved": "ثبت تصویر",
+  "attachments.deleted": "حذف تصویر",
   "sync.conflict_resolved": "حل تعارض همگام‌سازی",
   "sync.server_restore_recovered": "ارسال دوباره اطلاعات پس از بازیابی سرور",
   "device.registered": "اتصال به سرور مرکزی",

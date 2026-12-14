@@ -17,6 +17,16 @@ pub const SERVICE: &str = "NANO Desktop";
 pub const DB_KEY: &str = "database-key";
 pub const DEVICE_TOKEN: &str = "device-token";
 
+/// The backend's public API key, when it needs one in addition to this
+/// computer's device token.
+///
+/// NANO Sales talks to its own service and has none, so this is absent there
+/// and nothing changes. NANO Parts Manager talks to Supabase, which wants the
+/// project's publishable key on every request; it is not a secret in the way
+/// the other two are — row-level security is what protects the data — but it
+/// is kept here so it never lands in the application folder in plain text.
+pub const API_KEY: &str = "api-key";
+
 pub trait SecretStore: Send + Sync {
     fn get(&self, name: &str) -> ApiResult<Option<String>>;
     fn set(&self, name: &str, value: &str) -> ApiResult<()>;

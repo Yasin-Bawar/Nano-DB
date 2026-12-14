@@ -4,8 +4,10 @@ FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-# The desktop crate is not needed on the server; drop it from the workspace.
-RUN sed -i '/apps\/desktop\/src-tauri/d' Cargo.toml \
+# The desktop crates are not needed on the server (and would pull in
+# WebKitGTK); drop them from the workspace. `apps/` is never COPYed, so a
+# member left behind here would fail the build outright.
+RUN sed -i '/apps\/[a-z-]*\/src-tauri/d' Cargo.toml \
  && cargo build --release -p nano-server
 
 FROM debian:bookworm-slim

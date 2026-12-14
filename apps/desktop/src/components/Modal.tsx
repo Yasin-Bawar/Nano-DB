@@ -10,6 +10,7 @@ export function Modal({
   children,
   footer,
   size = "md",
+  mandatory = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -17,13 +18,19 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
+  /**
+   * Remove every way out except the buttons in the footer: no close cross, no
+   * Escape, no click on the backdrop. For the rare dialog that must be
+   * answered — a required update — rather than merely dismissed.
+   */
+  mandatory?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !mandatory) {
         e.stopPropagation();
         onClose();
       }
@@ -38,17 +45,19 @@ export function Modal({
       window.removeEventListener("keydown", onKey);
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open, onClose, mandatory]);
   if (!open) return null;
   const width = { sm: "max-w-md", md: "max-w-2xl", lg: "max-w-4xl", xl: "max-w-6xl" }[size];
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-6 backdrop-blur-[1px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-6 backdrop-blur-[1px]" onMouseDown={(e) => !mandatory && e.target === e.currentTarget && onClose()}>
       <div ref={panel} role="dialog" aria-modal="true" className={cx("mt-10 w-full rounded-2xl bg-white shadow-2xl", width)}>
         <header className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <h2 className="text-lg font-semibold text-ink">{title}</h2>
-          <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="بستن">
-            <X className="size-5" />
-          </button>
+          {!mandatory && (
+            <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="بستن">
+              <X className="size-5" />
+            </button>
+          )}
         </header>
         <div className="px-6 py-5">{children}</div>
         {footer && <footer className="flex flex-row-reverse flex-wrap justify-start gap-2 border-t border-slate-100 bg-slate-50/60 px-6 py-3 rounded-b-2xl">{footer}</footer>}

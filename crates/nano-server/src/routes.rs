@@ -6,7 +6,16 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use nano_shared::entity;
 use nano_shared::sync::*;
-use nano_shared::{ENTITIES, SYNC_PROTOCOL_VERSION};
+use nano_shared::{entities_for, SYNC_PROTOCOL_VERSION};
+
+/// The application this server is the backend for.
+///
+/// This server is NANO Sales' backend and nothing else: it holds the customer
+/// and invoice tables and only ever serves `Domain::Sales` devices. NANO Parts
+/// Manager has its own backend, so the registry's stock entities must stay out
+/// of every query here — a `pull` over a table this database does not have
+/// would fail the whole request.
+pub const SERVES: nano_shared::Domain = nano_shared::Domain::Sales;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -17,6 +26,13 @@ use crate::SharedState;
 
 pub const MAX_GROUPS_PER_PUSH: usize = 200;
 pub const MAX_PULL: i64 = 1000;
+
+/// Largest pull response this server will build. Most rows are a few hundred
+/// bytes, but an attachment carries a base64 image, so a full page of them
+/// would exceed the request body limit of the device asking for the next one.
+/// The cursor is unaffected: the page is still cut in `server_seq` order and
+/// the device simply comes back for the rest.
+pub const MAX_PULL_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -169,7 +185,7 @@ async fn pull(State(s): State<SharedState>, headers: HeaderMap, Query(q): Query<
     authenticate_device(&**client, &headers).await?;
     let limit = q.limit.unwrap_or(500).clamp(1, MAX_PULL);
     let mut all: Vec<ServerRow> = Vec::new();
-    for def in ENTITIES {
+    for def in entities_for(SERVES) {
         let sql = format!(
             "SELECT t.server_seq, row_to_json(t)::jsonb - 'server_seq' FROM {} t WHERE t.server_seq > $1 ORDER BY t.server_seq LIMIT $2",
             def.table()
@@ -179,8 +195,21 @@ async fn pull(State(s): State<SharedState>, headers: HeaderMap, Query(q): Query<
         }
     }
     all.sort_by_key(|r| r.server_seq);
-    let has_more = all.len() as i64 > limit;
+    let mut has_more = all.len() as i64 > limit;
     all.truncate(limit as usize);
+    // Cut the page short when the rows are large. At least one row always goes
+    // out, or a device holding a big attachment could never make progress.
+    let mut bytes = 0usize;
+    if let Some(n) = all.iter().position(|r| {
+        bytes += r.row.to_string().len();
+        bytes > MAX_PULL_BYTES
+    }) {
+        let keep = n.max(1);
+        if keep < all.len() {
+            all.truncate(keep);
+            has_more = true;
+        }
+    }
     let next_cursor = all.last().map(|r| r.server_seq).unwrap_or(q.cursor);
     let latest: i64 = client
         .query_one("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM nano_change_seq", &[])
@@ -232,7 +261,7 @@ async fn admin_revoke(State(s): State<SharedState>, headers: HeaderMap, Path(id)
 
 /// Used by tests and the CLI to verify the schema matches the entity registry.
 pub async fn check_schema(client: &impl tokio_postgres::GenericClient) -> Result<(), String> {
-    for def in ENTITIES {
+    for def in entities_for(SERVES) {
         let rows = client
             .query("SELECT column_name FROM information_schema.columns WHERE table_name = $1", &[&def.table()])
             .await

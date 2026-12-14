@@ -98,30 +98,64 @@ fn conflict_is_recorded_and_local_data_kept() {
     assert_eq!(all[0]["resolution"], json!("mine"));
 }
 
+/// The server refuses an ownership transfer another computer already made.
+/// Choosing the server copy must hide the local transfer and put the machine
+/// back in the hands the server says it is in — without losing what was typed.
 #[test]
-fn rejected_sale_accept_server_hides_local_rows() {
+fn rejected_transfer_accept_server_restores_the_owner() {
     let app = TestApp::new();
     register(&app);
-    let cust = app.customer("خریدار");
-    let bike = app.bicycle("CF-1", 1000);
+    let out = app.invoice("CH-SYNC", 60_000);
+    let invoice_id = out["invoice"]["id"].as_str().unwrap().to_string();
+    let first_owner = out["invoice"]["customer_id"].as_str().unwrap().to_string();
+    let buyer_two = app.customer("خریدار دوم");
     app.call("sync.run", json!({}));
-    let server_bike = app.call("bicycles.get", json!({ "id": bike }))["bicycle"].clone();
-    assert_eq!(server_bike["status"], json!("in_stock"));
-    app.server.server_copies.lock().unwrap().insert(bike.clone(), server_bike);
-    let sale = app.call("sales.create", json!({ "customer_id": cust, "items": [{ "item_type": "bicycle", "item_id": bike, "unit_price": 1000 }] }));
-    *app.server.push_status.lock().unwrap() = Some((GroupStatus::Rejected, "bicycle already sold".into()));
+
+    // This is the row the server will insist on: the one it was just sent, in
+    // which the machine never moved.
+    let server_invoice = {
+        let pushes = app.server.pushes.lock().unwrap();
+        pushes
+            .iter()
+            .flat_map(|p| p.groups.iter().flat_map(|g| g.changes.iter()))
+            .find(|c| c.id == invoice_id)
+            .expect("the invoice reached the server")
+            .row
+            .clone()
+    };
+    app.server.server_copies.lock().unwrap().insert(invoice_id.clone(), server_invoice);
+
+    app.call("invoices.transfer", json!({ "invoice_id": invoice_id, "to_customer_id": buyer_two, "note": "فروش دوم" }));
+    *app.server.push_status.lock().unwrap() = Some((GroupStatus::Rejected, "already transferred".into()));
     app.call("sync.run", json!({}));
     *app.server.push_status.lock().unwrap() = None;
+
     let conflicts = app.call("sync.conflicts", json!({}));
-    let sale_conflict = conflicts.as_array().unwrap().iter().find(|c| c["kind"] == json!("rejected") && c["local_rows"].as_array().unwrap().iter().any(|r| r["entity"] == json!("sales"))).unwrap().clone();
-    app.call("sync.resolve", json!({ "id": sale_conflict["id"], "resolution": "server" }));
-    // Local-only sale hidden, bicycle back to server copy (in stock).
-    let err = app.call_as(&app.admin, "sales.get", json!({ "id": sale["sale"]["id"] })).unwrap_err();
-    assert_eq!(err.code, "NOT_FOUND");
-    assert_eq!(app.call("bicycles.get", json!({ "id": bike }))["bicycle"]["status"], json!("in_stock"));
-    // The discarded data is still preserved in the conflict record.
+    let conflict = conflicts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| {
+            c["kind"] == json!("rejected")
+                && c["local_rows"].as_array().unwrap().iter().any(|r| r["entity"] == json!("ownership_transfers"))
+        })
+        .unwrap()
+        .clone();
+
+    app.call("sync.resolve", json!({ "id": conflict["id"], "resolution": "server" }));
+    let after = app.call("invoices.get", json!({ "id": invoice_id }));
+    assert_eq!(after["invoice"]["current_owner_id"], json!(first_owner), "owner must come back");
+    assert_eq!(after["transfers"].as_array().unwrap().len(), 0, "the refused transfer is hidden");
+
+    // Nothing was destroyed: the discarded rows live on in the conflict record.
     let all = app.call("sync.conflicts", json!({ "include_resolved": true }));
-    assert!(all.as_array().unwrap().iter().any(|c| c["resolution"] == json!("server")));
+    let resolved = all.as_array().unwrap().iter().find(|c| c["id"] == conflict["id"]).unwrap();
+    assert_eq!(resolved["resolution"], json!("server"));
+    assert!(resolved["local_rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["row"]["note"] == json!("فروش دوم")));
 }
 
 #[test]
@@ -145,26 +179,71 @@ fn pull_applies_remote_rows() {
 fn groups_sharing_a_row_are_pushed_together() {
     let app = TestApp::new();
     register(&app);
-    // Offline: a battery is received, then fitted to a new bicycle. The
-    // battery's first group is sent with its current row, which points at
-    // the bicycle, so both operations must reach the server as one group.
+    // Offline: an invoice is written, then the motorcycle changes hands. The
+    // invoice's first group is sent with its current row, which already names
+    // the new owner, so both operations must reach the server as one group.
     *app.server.offline.lock().unwrap() = true;
-    let battery = app.battery("BT-M1", 20000);
-    let bike = app.call("bicycles.save", json!({ "row": {
-        "brand": "NANO", "model": "E1", "frame_serial": "FR-M1", "sale_price": 50000,
-        "warranty_months": 12, "status": "in_stock", "battery_id": battery } }))["id"].as_str().unwrap().to_string();
+    let out = app.invoice("CH-PAIR", 70_000);
+    let invoice_id = out["invoice"]["id"].as_str().unwrap().to_string();
+    let next_owner = app.customer("مالک جدید");
+    app.call("invoices.transfer", json!({ "invoice_id": invoice_id, "to_customer_id": next_owner }));
     let unrelated = app.customer("مستقل");
     *app.server.offline.lock().unwrap() = false;
     app.server.pushes.lock().unwrap().clear();
     app.call("sync.run", json!({}));
+
     let pushes = app.server.pushes.lock().unwrap();
     let groups: Vec<_> = pushes.iter().flat_map(|p| p.groups.iter()).collect();
     let with = |id: &str| groups.iter().filter(|g| g.changes.iter().any(|c| c.id == id)).count();
-    assert_eq!(with(&battery), 1, "battery is sent once");
-    let g = groups.iter().find(|g| g.changes.iter().any(|c| c.id == battery)).unwrap();
-    assert!(g.changes.iter().any(|c| c.id == bike), "bicycle travels with its battery");
+    assert_eq!(with(&invoice_id), 1, "the invoice is sent once");
+    let g = groups.iter().find(|g| g.changes.iter().any(|c| c.id == invoice_id)).unwrap();
+    assert!(
+        g.changes.iter().any(|c| c.entity == "ownership_transfers"),
+        "the transfer travels with the invoice it changed"
+    );
     assert!(!g.changes.iter().any(|c| c.id == unrelated), "unrelated work stays separate");
     drop(pushes);
     let st = app.call("sync.status", json!({}));
     assert_eq!(st["pending_groups"], json!(0), "{st}");
+}
+
+/// Images make rows big. A push has to stay inside the server's request limit,
+/// so a large backlog goes out over several requests instead of one huge body.
+#[test]
+fn large_attachments_are_pushed_in_several_requests() {
+    let app = TestApp::new();
+    register(&app);
+    let out = app.invoice("CH-BIG", 10_000);
+    let invoice_id = out["invoice"]["id"].as_str().unwrap().to_string();
+
+    // Scans of a long paper factor, each one at the maximum accepted size.
+    let big = "A".repeat(nano_shared::MAX_ATTACHMENT_BASE64 - 4);
+    *app.server.offline.lock().unwrap() = true;
+    for _ in 0..20 {
+        app.call(
+            "attachments.put",
+            json!({ "owner_entity": "invoices", "owner_id": invoice_id, "kind": "invoice_paper",
+                    "mime": "image/jpeg", "data": big }),
+        );
+    }
+    *app.server.offline.lock().unwrap() = false;
+    app.server.pushes.lock().unwrap().clear();
+    app.call("sync.run", json!({}));
+
+    let pushes = app.server.pushes.lock().unwrap();
+    assert!(pushes.len() > 1, "a 14 MB backlog must be split, got {} request(s)", pushes.len());
+    for req in pushes.iter() {
+        let size: usize = req.groups.iter().flat_map(|g| g.changes.iter()).map(|c| c.row.to_string().len()).sum();
+        assert!(size <= nano_core::sync::PUSH_BYTE_BUDGET * 2, "one request carried {size} bytes");
+    }
+    drop(pushes);
+    // And everything still gets there.
+    assert_eq!(app.call("sync.status", json!({}))["pending_groups"], json!(0));
+    assert_eq!(
+        app.call("attachments.list", json!({ "owner_entity": "invoices", "owner_id": invoice_id }))["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        20
+    );
 }

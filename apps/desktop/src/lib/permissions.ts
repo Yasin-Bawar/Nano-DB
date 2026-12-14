@@ -1,21 +1,18 @@
+// Mirror of `crates/nano-shared/src/permissions.rs`. Kept in step by hand; the
+// test in `src/test/permissions.test.ts` checks every one has a label and sits
+// in exactly one group.
 export type Permission =
   | "customers.view"
   | "customers.edit"
-  | "inventory.view"
-  | "inventory.edit"
-  | "inventory.view_cost"
   | "sales.view"
   | "sales.create"
   | "sales.void"
-  | "sales.discount"
-  | "payments.view"
-  | "payments.create"
-  | "payments.void"
-  | "warranties.view"
-  | "warranties.edit"
   | "service.view"
   | "service.edit"
   | "reports.view"
+  | "repairs.view"
+  | "repairs.edit"
+  | "repairs.fix"
   | "users.manage"
   | "settings.manage"
   | "audit.view"
@@ -25,21 +22,15 @@ export type Permission =
 export const PERMISSION_LABELS: Record<Permission, string> = {
   "customers.view": "مشاهده مشتریان",
   "customers.edit": "ثبت و ویرایش مشتریان",
-  "inventory.view": "مشاهده گدام",
-  "inventory.edit": "ثبت و ویرایش اجناس گدام",
-  "inventory.view_cost": "مشاهده قیمت خرید و مفاد",
-  "sales.view": "مشاهده فروشات",
-  "sales.create": "ثبت فاکتور فروش",
+  "sales.view": "مشاهده فاکتورها",
+  "sales.create": "ثبت فاکتور و انتقال مالکیت",
   "sales.void": "ابطال فاکتور",
-  "sales.discount": "تخفیف و تغییر قیمت",
-  "payments.view": "مشاهده پرداخت‌ها",
-  "payments.create": "ثبت پرداخت",
-  "payments.void": "ابطال پرداخت",
-  "warranties.view": "مشاهده گرانتی‌ها",
-  "warranties.edit": "ابطال گرانتی",
-  "service.view": "مشاهده سرویس و ترمیم",
-  "service.edit": "ثبت و ویرایش سرویس",
+  "service.view": "مشاهده سابقه آچارکشی",
+  "service.edit": "ثبت مراجعه آچارکشی",
   "reports.view": "گزارش‌ها",
+  "repairs.view": "مشاهده تعمیرات",
+  "repairs.edit": "پذیرش و ثبت تعمیر",
+  "repairs.fix": "ثبت ترمیم و بستن کار",
   "users.manage": "مدیریت کارمندان",
   "settings.manage": "تنظیمات فروشگاه",
   "audit.view": "مشاهده گزارش رویدادها",
@@ -49,11 +40,13 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
 
 export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   { title: "مشتریان", items: ["customers.view", "customers.edit"] },
-  { title: "گدام", items: ["inventory.view", "inventory.edit", "inventory.view_cost"] },
-  { title: "فروش", items: ["sales.view", "sales.create", "sales.discount", "sales.void"] },
-  { title: "پرداخت", items: ["payments.view", "payments.create", "payments.void"] },
-  { title: "گرانتی و سرویس", items: ["warranties.view", "warranties.edit", "service.view", "service.edit"] },
-  { title: "مدیریت", items: ["reports.view", "users.manage", "settings.manage", "audit.view", "sync.manage", "backup.manage"] },
+  { title: "فاکتور", items: ["sales.view", "sales.create", "sales.void"] },
+  { title: "آچارکشی", items: ["service.view", "service.edit"] },
+  { title: "تعمیرات", items: ["repairs.view", "repairs.edit", "repairs.fix"] },
+  {
+    title: "مدیریت",
+    items: ["reports.view", "users.manage", "settings.manage", "audit.view", "sync.manage", "backup.manage"],
+  },
 ];
 
 export interface SessionUser {

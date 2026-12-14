@@ -34,9 +34,9 @@ export default function LoginPage({ status }: { status: AppStatus }) {
           <span className="text-2xl font-extrabold tracking-widest ltr">NANO</span>
         </div>
         <div>
-          <h1 className="text-4xl font-bold leading-[1.6]">سیستم مدیریت فروش و خدمات بایسکل‌های برقی</h1>
+          <h1 className="text-4xl font-bold leading-[1.6]">سیستم مدیریت فروش و خدمات سیکل‌های برقی</h1>
           <p className="mt-4 max-w-md leading-8 text-slate-300">
-            فروش، گدام، بتری، گرانتی، پرداخت‌ها و ترمیم — حتی بدون انترنت. اطلاعات بعد از اتصال با سرور مرکزی همگام می‌شود.
+            فروش، گدام، باتری، گرانتی، پرداخت‌ها و ترمیم — حتی بدون انترنت. اطلاعات بعد از اتصال با سرور مرکزی همگام می‌شود.
           </p>
         </div>
         <div className="text-sm text-slate-400">

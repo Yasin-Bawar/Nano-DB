@@ -3,7 +3,7 @@ mod common;
 use std::sync::Arc;
 
 use nano_core::keystore::{MemoryStore, SecretStore};
-use nano_core::Api;
+use nano_core::{Api, Domain};
 use serde_json::json;
 
 #[test]
@@ -11,7 +11,7 @@ fn backup_and_restore_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
     let server = Arc::new(common::FakeServer::default());
-    let api = Api::open(dir.path(), secrets.clone(), common::factory(server.clone())).unwrap();
+    let api = Api::open(dir.path(), secrets.clone(), common::factory(server.clone()), Domain::Sales).unwrap();
     api.call(None, "setup.create_store", json!({ "store_name": "B", "device_name": "PC", "admin_username": "admin", "admin_full_name": "A", "admin_password": "admin1234" })).unwrap();
     let t = common::login(&api, "admin", "admin1234");
     api.call(Some(&t), "customers.save", json!({ "row": { "full_name": "قبل از پشتیبان", "phone": "0700000001" } })).unwrap();
@@ -52,7 +52,7 @@ fn backup_and_restore_roundtrip() {
 
     // Reopen from disk with the stored key.
     drop(api);
-    let api = Api::open(dir.path(), secrets, common::factory(server)).unwrap();
+    let api = Api::open(dir.path(), secrets, common::factory(server), Domain::Sales).unwrap();
     let t = common::login(&api, "admin", "admin1234");
     assert_eq!(api.call(Some(&t), "customers.list", json!({})).unwrap()["total"], json!(1));
 }
@@ -62,8 +62,8 @@ fn missing_key_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let server = Arc::new(common::FakeServer::default());
     {
-        Api::open(dir.path(), Arc::new(MemoryStore::default()), common::factory(server.clone())).unwrap();
+        Api::open(dir.path(), Arc::new(MemoryStore::default()), common::factory(server.clone()), Domain::Sales).unwrap();
     }
-    let err = Api::open(dir.path(), Arc::new(MemoryStore::default()), common::factory(server)).err().unwrap();
+    let err = Api::open(dir.path(), Arc::new(MemoryStore::default()), common::factory(server), Domain::Sales).err().unwrap();
     assert_eq!(err.code, "DB_KEY_MISSING");
 }

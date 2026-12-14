@@ -1,52 +1,114 @@
-import { CHEMISTRY, ITEM_TYPES } from "../lib/labels";
-import { daysUntil, formatDate, formatNumber } from "../lib/format";
+import { CHEMISTRY } from "../lib/labels";
+import { formatDate, formatNumber } from "../lib/format";
 import { PrintArea } from "./PrintArea";
 
-/** One printable warranty card (half A4 page). */
-export function WarrantyCardBody({ w, customer, item, store }: { w: any; customer: any; item?: any; store: Record<string, string> }) {
-  const months = (daysUntil(w.end_date) - daysUntil(w.start_date)) / 30.44;
+/**
+ * The guarantee card handed over with the machine. It covers the battery — the
+ * motorcycle itself carries no warranty — and is laid out as the same ruled
+ * grid as the invoice so the two read as one set of papers.
+ */
+export function WarrantyCardBody({ invoice, owner, store }: { invoice: any; owner: any; store: Record<string, string> }) {
+  const cell = "border border-black px-2 py-[3px] align-top";
+  const head = `${cell} w-[20%] bg-gray-50 text-right font-bold`;
+  const spec =
+    [
+      invoice.bat_chemistry && CHEMISTRY[invoice.bat_chemistry],
+      invoice.bat_voltage && `${invoice.bat_voltage}V`,
+      invoice.bat_capacity_ah && `${invoice.bat_capacity_ah}Ah`,
+    ]
+      .filter(Boolean)
+      .join(" ") || "—";
+
   return (
-    <div className="mb-6 rounded-xl border-2 border-emerald-700 p-5" style={{ breakInside: "avoid" }}>
-      <div className="flex items-start justify-between border-b border-emerald-700 pb-3">
+    <div className="text-[12px] leading-[1.6]" style={{ breakInside: "avoid" }}>
+      <div className="mb-3 flex items-start justify-between border-b-2 border-black pb-2">
         <div className="flex items-center gap-3">
           <img src="/nano-logo.svg" alt="" className="size-12" />
           <div>
             <div className="text-lg font-extrabold">{store.store_name}</div>
-            <div className="ltr text-right">{store.store_phone}</div>
+            {store.store_address && <div className="text-[11px]">{store.store_address}</div>}
+            <div className="ltr text-right text-[11px]">{store.store_phone}</div>
           </div>
         </div>
         <div className="text-left">
-          <div className="text-xl font-extrabold text-emerald-800">کارت گرانتی</div>
-          <div className="ltr text-base font-bold">{w.warranty_no}</div>
+          <div className="text-lg font-extrabold">کارت گرانتی باتری</div>
+          <div className="ltr font-bold">{invoice.invoice_no}</div>
+          <div>{formatDate(invoice.sale_date)}</div>
         </div>
       </div>
-      <table className="mt-3 w-full">
+
+      <table className="w-full border-collapse">
         <tbody>
-          <tr><td className="w-28 py-1 font-bold">نام مشتری:</td><td>{customer?.full_name}</td><td className="w-24 font-bold">تلفن:</td><td className="ltr text-right">{customer?.phone}</td></tr>
-          <tr><td className="py-1 font-bold">جنس:</td><td colSpan={3} className="latin-digits">{ITEM_TYPES[w.item_type]} — {w.description}</td></tr>
-          <tr><td className="py-1 font-bold">شماره سریال:</td><td className="ltr text-right font-bold">{w.serial}</td>
-            {item ? <>
-              <td className="font-bold">مشخصات:</td>
-              <td className="latin-digits">{w.item_type === "battery" ? `${CHEMISTRY[item.chemistry] ?? ""} ${item.voltage ?? ""}V ${item.capacity_ah ?? ""}Ah` : `${item.brand} ${item.model}${item.motor_serial ? ` / موتور ${item.motor_serial}` : ""}`}</td>
-            </> : <td colSpan={2} />}
+          <tr>
+            <th className={head}>نام مشتری</th>
+            <td className={cell}>
+              {owner?.full_name}
+              {owner?.father_name ? ` ولد ${owner.father_name}` : ""}
+            </td>
+            <th className={head}>تلفن</th>
+            <td className={`${cell} ltr text-left`}>{owner?.phone}</td>
           </tr>
-          <tr><td className="py-1 font-bold">شروع گرانتی:</td><td>{formatDate(w.start_date)}</td><td className="font-bold">ختم گرانتی:</td><td className="font-bold">{formatDate(w.end_date)}</td></tr>
-          <tr><td className="py-1 font-bold">مدت:</td><td>{formatNumber(Math.round(months))} ماه</td><td className="font-bold">فاکتور:</td><td className="ltr text-right">{w.invoice_no ?? "—"}</td></tr>
+          <tr>
+            <th className={head}>نوع باتری</th>
+            <td className={cell}>{[invoice.bat_brand, invoice.bat_model].filter(Boolean).join(" ") || "—"}</td>
+            <th className={head}>شماره سریال</th>
+            <td className={`${cell} ltr text-left font-bold`}>{invoice.bat_serial ?? "—"}</td>
+          </tr>
+          <tr>
+            <th className={head}>مشخصات</th>
+            <td className={`${cell} latin-digits`}>{spec}</td>
+            <th className={head}>تعداد</th>
+            <td className={cell}>{formatNumber(invoice.bat_count ?? 1)}</td>
+          </tr>
+          <tr>
+            <th className={head}>موترسایکل</th>
+            <td className={cell}>
+              {invoice.mc_brand} {invoice.mc_model}
+            </td>
+            <th className={head}>شماره شاسی</th>
+            <td className={`${cell} ltr text-left`}>{invoice.mc_chassis_no}</td>
+          </tr>
+          <tr>
+            <th className={head}>شروع گرانتی</th>
+            <td className={cell} colSpan={3}>
+              {formatDate(invoice.sale_date)}
+            </td>
+          </tr>
+          <tr>
+            <th className={head}>مدت</th>
+            <td className={cell}>{formatNumber(invoice.bat_warranty_months)} ماه</td>
+            <th className="border border-black bg-gray-200 px-2 py-1 text-right font-bold">ختم گرانتی</th>
+            <td className="border border-black bg-gray-200 px-2 py-1 font-extrabold">{formatDate(invoice.bat_warranty_end)}</td>
+          </tr>
         </tbody>
       </table>
-      {w.terms && <div className="mt-3 rounded bg-gray-50 p-2 text-[11px] leading-5"><b>شرایط گرانتی: </b>{w.terms}</div>}
-      <div className="mt-8 flex justify-between">
-        <div className="w-40 border-t border-black pt-1 text-center text-[11px]">مهر و امضای فروشگاه</div>
-        <div className="w-40 border-t border-black pt-1 text-center text-[11px]">امضای مشتری</div>
-      </div>
+
+      {store.warranty_terms_battery && (
+        <div className="mt-3 border border-black bg-gray-50 px-2 py-1.5 text-[11px] leading-5">
+          <b>شرایط گرانتی: </b>
+          {store.warranty_terms_battery}
+        </div>
+      )}
     </div>
   );
 }
 
-export function WarrantyCardsPrint({ cards }: { cards: { w: any; customer: any; item?: any; store: Record<string, string> }[] }) {
+export function WarrantyCardsPrint({
+  invoice,
+  owner,
+  store,
+}: {
+  invoice: any;
+  owner: any;
+  store: Record<string, string>;
+}) {
   return (
     <PrintArea>
-      {cards.map((c) => <WarrantyCardBody key={c.w.id} {...c} />)}
+      {invoice.bat_warranty_months > 0 ? (
+        <WarrantyCardBody invoice={invoice} owner={owner} store={store} />
+      ) : (
+        <div className="p-6 text-center">این فاکتور گرانتی باتری ندارد.</div>
+      )}
     </PrintArea>
   );
 }

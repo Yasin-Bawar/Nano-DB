@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use nano_shared::sync::*;
-use nano_shared::entities::{EntityDef, ENTITIES};
+use nano_shared::entities::{entities_for, Domain, EntityDef};
 use nano_shared::{entity, SYNC_PROTOCOL_VERSION};
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -28,6 +28,12 @@ use crate::writer::Writer;
 
 pub const PUSH_GROUP_LIMIT: i64 = 100;
 pub const PULL_PAGE: u32 = 500;
+
+/// Largest push body this computer will build. Most rows are a few hundred
+/// bytes, but an invoice attachment carries a base64 image, so a hundred groups
+/// could otherwise exceed the server's request limit. Whatever does not fit
+/// stays in the outbox and goes out on the next round of the push loop.
+pub const PUSH_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
 /// Network access to the cloud API.
 pub trait Transport: Send + Sync {
@@ -123,6 +129,137 @@ impl Transport for HttpTransport {
             .send();
         self.handle(r)
     }
+}
+
+/// The production transport for NANO Parts Manager: Supabase, with no service
+/// of our own in between.
+///
+/// Supabase is PostgreSQL with an HTTP front end, so the server half of the
+/// protocol lives in the database as four functions (`db/supabase/migrations`)
+/// and this type is a thin RPC client for them. The wire types are the same
+/// ones the axum server uses, so everything above this — the outbox, group
+/// merging, conflict storage, the restore recovery — is shared with NANO Sales
+/// and is not duplicated.
+///
+/// Errors come back as PostgREST error objects; the SQLSTATE the function
+/// raised is mapped to the same error codes `HttpTransport` produces, so the
+/// user interface cannot tell the two backends apart.
+pub struct SupabaseTransport {
+    rpc_base: String,
+    anon_key: String,
+    device_token: Option<String>,
+    client: reqwest::blocking::Client,
+}
+
+/// Turn a Supabase project URL into the RPC base, accepting either form so an
+/// operator can paste what the dashboard shows them.
+fn supabase_rpc_base(url: &str) -> ApiResult<String> {
+    let base = normalize_server_url(url)?;
+    let base = base.trim_end_matches("/rest/v1/rpc").trim_end_matches("/rest/v1").trim_end_matches('/');
+    Ok(format!("{base}/rest/v1/rpc"))
+}
+
+impl SupabaseTransport {
+    /// `token` carries the project's anon key and this computer's device token
+    /// as `anon_key|device_token`; the device token is absent until the
+    /// computer has registered. They travel together because the core's
+    /// `TransportFactory` passes exactly one secret.
+    pub fn new(url: &str, token: Option<String>) -> ApiResult<Self> {
+        let (anon_key, device_token) = match token.as_deref() {
+            Some(t) => match t.split_once('|') {
+                Some((key, dev)) => (key.to_string(), Some(dev.to_string()).filter(|d| !d.is_empty())),
+                None => (t.to_string(), None),
+            },
+            None => (String::new(), None),
+        };
+        if anon_key.is_empty() {
+            return Err(ApiError::validation("anon_key", "کلید عمومی Supabase وارد نشده است"));
+        }
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(90))
+            .user_agent(concat!("NANO-Parts/", env!("CARGO_PKG_VERSION")))
+            .https_only(url.trim().to_ascii_lowercase().starts_with("https://"))
+            .build()
+            .map_err(|e| ApiError::internal(format!("http client: {e}")))?;
+        Ok(Self { rpc_base: supabase_rpc_base(url)?, anon_key, device_token, client })
+    }
+
+    fn call<T: serde::de::DeserializeOwned>(&self, function: &str, body: Value) -> ApiResult<T> {
+        let res = self
+            .client
+            .post(format!("{}/{function}", self.rpc_base))
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&self.anon_key)
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .map_err(|e| ApiError::network(format!("اتصال به سرور برقرار نشد: {e}")))?;
+
+        let status = res.status();
+        let text = res.text().map_err(|e| ApiError::network(format!("پاسخ نامعتبر از سرور: {e}")))?;
+        if status.is_success() {
+            return serde_json::from_str::<T>(&text)
+                .map_err(|e| ApiError::network(format!("پاسخ نامعتبر از سرور: {e}")));
+        }
+        Err(supabase_error(status.as_u16(), &text))
+    }
+}
+
+/// Map a PostgREST error body onto the same codes the axum transport returns,
+/// so the screens that read them need no second branch.
+fn supabase_error(status: u16, body: &str) -> ApiError {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default)]
+        code: Option<String>,
+        #[serde(default)]
+        hint: Option<String>,
+    }
+    let parsed: Option<Body> = serde_json::from_str(body).ok();
+    let sqlstate = parsed.as_ref().and_then(|b| b.code.clone()).unwrap_or_default();
+    let message = parsed
+        .as_ref()
+        .and_then(|b| b.message.clone().or_else(|| b.hint.clone()))
+        .unwrap_or_else(|| format!("خطای سرور ({status})"));
+    match sqlstate.as_str() {
+        // `insufficient_privilege` is what the functions raise for an unknown
+        // or revoked device, which is the one error the UI acts on by offering
+        // to register again.
+        "42501" => ApiError::new("DEVICE_UNAUTHORIZED", message),
+        "0A000" => ApiError::new("PROTOCOL", message),
+        "22023" => ApiError::bad_request(message),
+        _ => match status {
+            401 | 403 => ApiError::new("DEVICE_UNAUTHORIZED", message),
+            400 | 422 => ApiError::bad_request(message),
+            _ => ApiError::network(message),
+        },
+    }
+}
+
+impl Transport for SupabaseTransport {
+    fn health(&self) -> ApiResult<HealthResponse> {
+        self.call("sync_health", json!({}))
+    }
+
+    fn register(&self, req: &RegisterRequest) -> ApiResult<RegisterResponse> {
+        self.call("sync_register", json!({ "payload": req }))
+    }
+
+    fn push(&self, req: &PushRequest) -> ApiResult<PushResponse> {
+        self.call("sync_push", json!({ "token": self.device_token, "payload": req }))
+    }
+
+    fn pull(&self, cursor: i64, limit: u32) -> ApiResult<PullResponse> {
+        self.call("sync_pull", json!({ "token": self.device_token, "cursor_seq": cursor, "lim": limit }))
+    }
+}
+
+/// The production transport for the warehouse application.
+pub fn supabase_factory() -> TransportFactory {
+    Box::new(|url, token| Ok(Box::new(SupabaseTransport::new(url, token)?) as Box<dyn Transport>))
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -223,17 +360,31 @@ fn build_batch(conn: &Connection, device_id: &str) -> ApiResult<Option<Batch>> {
     }
 
     let mut groups = Vec::new();
+    let mut budget = PUSH_BYTE_BUDGET;
     for r in roots {
         let gid = order[r].to_string();
         let mut changes = Vec::new();
+        let mut size = 0usize;
         for (ent, id) in rows.remove(&gid).unwrap_or_default() {
             if let Some(row) = db::get_row(conn, &ent, &id)? {
                 let base_version = row.get("version").and_then(Value::as_i64).unwrap_or(0);
-                changes.push(Change { entity: ent, id, base_version, row: Value::Object(row) });
+                let row = Value::Object(row);
+                size += row.to_string().len();
+                changes.push(Change { entity: ent, id, base_version, row });
             }
         }
+        // A group is atomic, so it is never split: the first group is always
+        // sent, however large, and the budget only stops the ones after it.
+        if !groups.is_empty() && size > budget {
+            break;
+        }
+        budget = budget.saturating_sub(size);
         groups.push(ChangeGroup { group_id: gid, changes });
     }
+    // Only the groups that fit may be reported as sent, or the rest would be
+    // cleared from the outbox without ever reaching the server.
+    let sent: std::collections::HashSet<&str> = groups.iter().map(|g| g.group_id.as_str()).collect();
+    members.retain(|root, _| sent.contains(root.as_str()));
     Ok(Some(Batch { req: PushRequest { protocol: SYNC_PROTOCOL_VERSION, device_id: device_id.into(), groups }, max_seq, members }))
 }
 
@@ -369,7 +520,7 @@ fn server_restored_error() -> ApiError {
 /// normal synchronization that follows uploads them, and anything the server
 /// refuses shows up as a conflict for a person to decide.
 /// Returns the number of rows queued.
-pub fn recover_after_server_restore(conn: &Mutex<Connection>, transport: &dyn Transport) -> ApiResult<usize> {
+pub fn recover_after_server_restore(conn: &Mutex<Connection>, transport: &dyn Transport, app: Domain) -> ApiResult<usize> {
     // 1. Read the server's current state.
     let mut server: HashMap<(String, String), (i64, i64, Map<String, Value>)> = HashMap::new();
     let mut latest = 0i64;
@@ -398,9 +549,7 @@ pub fn recover_after_server_restore(conn: &Mutex<Connection>, transport: &dyn Tr
     let c = conn.lock().unwrap();
     let tx = c.unchecked_transaction()?;
     let mut queued = 0usize;
-    // Bicycles and batteries reference each other, so they travel together.
-    let paired_group = new_id();
-    for def in ENTITIES {
+    for def in entities_for(app) {
         let rows: Vec<(String, i64, String)> = {
             let mut stmt = tx.prepare(&format!("SELECT id, version, sync_state FROM {} ORDER BY server_seq", def.table()))?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
@@ -446,7 +595,7 @@ pub fn recover_after_server_restore(conn: &Mutex<Connection>, transport: &dyn Tr
                 params![base, id],
             )?;
             // One group per row, so a refused row does not hold back the others.
-            let group = if matches!(def.name, "bicycles" | "batteries") { paired_group.clone() } else { new_id() };
+            let group = new_id();
             tx.execute(
                 "INSERT INTO sync_outbox(group_id, entity, entity_id, created_at) VALUES (?1, ?2, ?3, ?4)",
                 params![group, def.name, id, now_ts()],

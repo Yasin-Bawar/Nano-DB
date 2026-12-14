@@ -2,32 +2,36 @@
 
 use std::path::Path;
 
-use nano_shared::{entity, ColKind, EntityDef, ENTITIES};
+use nano_shared::{entities_for, entity, ColKind, Domain, EntityDef};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{Map, Value};
 
 use crate::error::{ApiError, ApiResult};
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Open (or create) the encrypted database. `key_hex` is a 256-bit raw key.
-pub fn open(path: &Path, key_hex: &str) -> ApiResult<Connection> {
+///
+/// `app` selects which half of the entity registry this database materializes,
+/// so the warehouse application never grows invoice tables and NANO Sales never
+/// grows the stock ledger.
+pub fn open(path: &Path, key_hex: &str, app: Domain) -> ApiResult<Connection> {
     let conn = Connection::open(path)?;
     apply_key(&conn, key_hex)?;
     // Verify the key: reading the schema fails if the key is wrong.
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .map_err(|_| ApiError::new("DB_KEY", "کلید رمزگذاری پایگاه داده نادرست است یا فایل خراب شده"))?;
     configure(&conn)?;
-    migrate(&conn)?;
+    migrate(&conn, app)?;
     Ok(conn)
 }
 
 /// Open an in-memory database (tests).
-pub fn open_memory() -> ApiResult<Connection> {
+pub fn open_memory(app: Domain) -> ApiResult<Connection> {
     let conn = Connection::open_in_memory()?;
     configure(&conn)?;
-    migrate(&conn)?;
+    migrate(&conn, app)?;
     Ok(conn)
 }
 
@@ -58,17 +62,21 @@ fn sqlite_type(kind: ColKind) -> &'static str {
     }
 }
 
+/// Constraints a column carries in `CREATE TABLE`.
+fn column_extra(name: &str) -> &'static str {
+    match name {
+        "id" => " PRIMARY KEY NOT NULL",
+        "version" => " NOT NULL DEFAULT 0",
+        "deleted" => " NOT NULL DEFAULT 0",
+        "created_at" | "updated_at" => " NOT NULL",
+        _ => "",
+    }
+}
+
 fn create_entity_table(def: &EntityDef) -> String {
     let mut cols = Vec::new();
     for c in def.all_columns() {
-        let extra = match c.name {
-            "id" => " PRIMARY KEY NOT NULL",
-            "version" => " NOT NULL DEFAULT 0",
-            "deleted" => " NOT NULL DEFAULT 0",
-            "created_at" | "updated_at" => " NOT NULL",
-            _ => "",
-        };
-        cols.push(format!("{} {}{}", c.name, sqlite_type(c.kind), extra));
+        cols.push(format!("{} {}{}", c.name, sqlite_type(c.kind), column_extra(c.name)));
     }
     // Local-only synchronization bookkeeping.
     cols.push("sync_state TEXT NOT NULL DEFAULT 'pending'".into());
@@ -117,31 +125,158 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 "#;
 
-const INDEXES: &str = r#"
+/// Indexes on the shared entities, created in every application.
+const SHARED_INDEXES: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_attachments_owner ON attachments(owner_entity, owner_id);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+-- `customers` is shared: the parts counter sells to the same people the
+-- motorcycle shop does, so both applications index the list.
 CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
 CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(full_name);
-CREATE INDEX IF NOT EXISTS idx_bicycles_serial ON bicycles(frame_serial);
-CREATE INDEX IF NOT EXISTS idx_bicycles_status ON bicycles(status);
-CREATE INDEX IF NOT EXISTS idx_batteries_serial ON batteries(serial);
-CREATE INDEX IF NOT EXISTS idx_batteries_status ON batteries(status);
-CREATE INDEX IF NOT EXISTS idx_stock_product ON stock_movements(product_id);
-CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
-CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
-CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
-CREATE INDEX IF NOT EXISTS idx_sale_items_item ON sale_items(item_type, item_id);
-CREATE INDEX IF NOT EXISTS idx_payments_customer ON payments(customer_id);
-CREATE INDEX IF NOT EXISTS idx_payments_sale ON payments(sale_id);
-CREATE INDEX IF NOT EXISTS idx_warranties_customer ON warranties(customer_id);
-CREATE INDEX IF NOT EXISTS idx_warranties_item ON warranties(item_type, item_id);
-CREATE INDEX IF NOT EXISTS idx_warranties_serial ON warranties(serial);
-CREATE INDEX IF NOT EXISTS idx_service_customer ON service_orders(customer_id);
-CREATE INDEX IF NOT EXISTS idx_service_status ON service_orders(status);
-CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_customers_nid ON customers(national_id);
+CREATE INDEX IF NOT EXISTS idx_customers_shop ON customers(shop_name);
 "#;
 
-pub fn migrate(conn: &Connection) -> ApiResult<()> {
+/// Indexes on the NANO Sales entities. Never created by the warehouse app,
+/// which has no `invoices` table to index.
+const SALES_INDEXES: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_repairs_kind ON repair_jobs(kind, status);
+CREATE INDEX IF NOT EXISTS idx_repairs_chassis ON repair_jobs(mc_chassis_no);
+CREATE INDEX IF NOT EXISTS idx_repairs_customer ON repair_jobs(customer_id);
+CREATE INDEX IF NOT EXISTS idx_repairs_date ON repair_jobs(received_date);
+CREATE INDEX IF NOT EXISTS idx_repair_problems_job ON repair_problems(job_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_no ON invoices(invoice_no);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_owner ON invoices(current_owner_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(sale_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_chassis ON invoices(mc_chassis_no);
+CREATE INDEX IF NOT EXISTS idx_invoices_motor ON invoices(mc_motor_no);
+CREATE INDEX IF NOT EXISTS idx_invoices_bat_serial ON invoices(bat_serial);
+CREATE INDEX IF NOT EXISTS idx_transfers_invoice ON ownership_transfers(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_transfers_to ON ownership_transfers(to_customer_id);
+CREATE INDEX IF NOT EXISTS idx_visits_invoice ON free_service_visits(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_visits_customer ON free_service_visits(customer_id);
+"#;
+
+/// Indexes on the NANO Parts Manager entities.
+///
+/// The unique ones are the duplicate guard the plan requires: a part number or
+/// a barcode may exist once. They are partial on `deleted` so removing a part
+/// frees its number again, and lower-cased so `AB-12` and `ab-12` collide.
+/// The same indexes exist in PostgreSQL, so a duplicate created on a
+/// disconnected computer is refused when it reaches the server rather than
+/// quietly accepted.
+const STOCK_INDEXES: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_categories_name ON categories(name_fa);
+CREATE INDEX IF NOT EXISTS idx_brands_name ON brands(name);
+CREATE UNIQUE INDEX IF NOT EXISTS locations_code_uq ON locations(lower(code)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_parts_name ON parts(name_fa);
+-- The two parts screens and the motorcycle list are filters on these.
+CREATE INDEX IF NOT EXISTS idx_parts_purpose ON parts(purpose, item_kind);
+CREATE INDEX IF NOT EXISTS idx_parts_name_en ON parts(name_en);
+CREATE INDEX IF NOT EXISTS idx_parts_category ON parts(category_id);
+CREATE INDEX IF NOT EXISTS idx_parts_brand ON parts(brand_id);
+CREATE UNIQUE INDEX IF NOT EXISTS parts_code_uq ON parts(lower(code)) WHERE deleted = 0 AND code IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS parts_sku_uq ON parts(lower(sku)) WHERE deleted = 0 AND sku IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS parts_barcode_uq ON parts(lower(barcode)) WHERE deleted = 0 AND barcode IS NOT NULL AND barcode <> '';
+CREATE INDEX IF NOT EXISTS idx_part_barcodes_part ON part_barcodes(part_id);
+CREATE UNIQUE INDEX IF NOT EXISTS part_barcodes_barcode_uq ON part_barcodes(lower(barcode)) WHERE deleted = 0;
+CREATE UNIQUE INDEX IF NOT EXISTS stock_docs_no_uq ON stock_docs(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_stock_docs_date ON stock_docs(doc_date);
+CREATE INDEX IF NOT EXISTS idx_stock_docs_kind ON stock_docs(kind, doc_date);
+CREATE INDEX IF NOT EXISTS idx_stock_docs_worker ON stock_docs(worker_name);
+CREATE INDEX IF NOT EXISTS idx_stock_docs_ref ON stock_docs(ref_entity, ref_id);
+CREATE INDEX IF NOT EXISTS idx_stock_moves_doc ON stock_movements(doc_id);
+-- Every balance is a sum over this index: part and location together.
+CREATE INDEX IF NOT EXISTS idx_stock_moves_part_loc ON stock_movements(part_id, location_id);
+CREATE UNIQUE INDEX IF NOT EXISTS suppliers_name_uq ON suppliers(lower(name)) WHERE deleted = 0;
+CREATE UNIQUE INDEX IF NOT EXISTS purchases_no_uq ON purchases(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_purchases_supplier ON purchases(supplier_id);
+CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date);
+CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items(purchase_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_items_part ON purchase_items(part_id);
+CREATE UNIQUE INDEX IF NOT EXISTS stock_counts_no_uq ON stock_counts(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_stock_counts_date ON stock_counts(count_date);
+CREATE INDEX IF NOT EXISTS idx_count_items_count ON stock_count_items(count_id);
+-- One part appears once on a count sheet, or two people counted the same shelf
+-- and posting would correct it twice.
+CREATE UNIQUE INDEX IF NOT EXISTS count_items_uq ON stock_count_items(count_id, part_id) WHERE deleted = 0;
+CREATE UNIQUE INDEX IF NOT EXISTS transfer_requests_no_uq ON transfer_requests(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_transfer_requests_status ON transfer_requests(status, request_date);
+CREATE INDEX IF NOT EXISTS idx_transfer_items_request ON transfer_request_items(request_id);
+CREATE UNIQUE INDEX IF NOT EXISTS sales_no_uq ON sales(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
+CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
+CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_items_part ON sale_items(part_id);
+-- One production report per day, so the end-of-day figures cannot be filed
+-- twice and double-count the parts.
+CREATE UNIQUE INDEX IF NOT EXISTS production_day_uq
+  ON stock_docs(doc_date) WHERE deleted = 0 AND kind = 'production';
+CREATE UNIQUE INDEX IF NOT EXISTS expenses_no_uq ON expenses(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
+CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category, expense_date);
+CREATE UNIQUE INDEX IF NOT EXISTS payments_no_uq ON payments(lower(doc_no)) WHERE deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_payments_date ON payments(payment_date);
+-- Every account balance is a sum over this index.
+CREATE INDEX IF NOT EXISTS idx_payments_party ON payments(party_kind, party_id);
+CREATE INDEX IF NOT EXISTS idx_payments_ref ON payments(ref_entity, ref_id);
+"#;
+
+/// The index batch for one application: the shared indexes plus its own.
+fn indexes(app: Domain) -> String {
+    let own = match app {
+        Domain::Sales => SALES_INDEXES,
+        Domain::Stock => STOCK_INDEXES,
+        // `Shared` is a column tag, not an application. Nothing opens a
+        // database as `Shared`, but treat it as "shared tables only".
+        Domain::Shared => "",
+    };
+    format!("{SHARED_INDEXES}{own}")
+}
+
+/// Add registry columns an existing table does not have yet.
+///
+/// `CREATE TABLE IF NOT EXISTS` creates missing tables but never touches the
+/// column list of one that is already there, so a database made by an older
+/// build keeps its old columns until they are added here. Run on every open
+/// rather than inside one migration step, so a database stays in step with the
+/// registry no matter which version it was stamped with.
+fn add_missing_columns(conn: &Connection, def: &EntityDef) -> ApiResult<()> {
+    let existing: Vec<String> = {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", def.table()))?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    // No rows means the table does not exist; creating it is the other path.
+    if existing.is_empty() {
+        return Ok(());
+    }
+    for c in def.all_columns() {
+        if existing.iter().any(|name| name == c.name) {
+            continue;
+        }
+        // SQLite can only add a column that is nullable or has a default, which
+        // business columns always are. A metadata column can never be missing
+        // from a table the registry built, but fall back to nullable if one is.
+        let extra = column_extra(c.name);
+        let extra = if extra.contains("DEFAULT") { extra } else { "" };
+        log::info!("adding column {}.{}", def.table(), c.name);
+        conn.execute_batch(&format!(
+            "ALTER TABLE {} ADD COLUMN {} {}{};",
+            def.table(),
+            c.name,
+            sqlite_type(c.kind),
+            extra
+        ))?;
+    }
+    Ok(())
+}
+
+pub fn migrate(conn: &Connection, app: Domain) -> ApiResult<()> {
     conn.execute_batch(LOCAL_TABLES)?;
+    let indexes = indexes(app);
     let current: i64 = conn.query_row("SELECT coalesce(max(version), 0) FROM schema_migrations", [], |r| r.get(0))?;
     if current > SCHEMA_VERSION {
         return Err(ApiError::new(
@@ -149,18 +284,35 @@ pub fn migrate(conn: &Connection) -> ApiResult<()> {
             "این پایگاه داده با نسخه جدیدتر برنامه ساخته شده است. لطفاً برنامه را به‌روزرسانی کنید.",
         ));
     }
-    if current < 1 {
-        let tx = conn.unchecked_transaction()?;
-        for def in ENTITIES {
-            tx.execute_batch(&create_entity_table(def))?;
-        }
-        tx.execute_batch(INDEXES)?;
-        tx.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
-            params![crate::util::now_ts()],
-        )?;
-        tx.commit()?;
+    // Bring the database in line with the registry, on every open rather than
+    // inside a numbered step. The registry is the description of the schema, so
+    // a table or column it gained should appear whether this database was made
+    // last year or this morning — a feature that adds a table must not also
+    // have to remember to bump `SCHEMA_VERSION`, because forgetting leaves a
+    // database that cannot be opened at all.
+    //
+    // All three statements are idempotent, so this costs a handful of PRAGMAs
+    // on a database that is already current.
+    //
+    // Tables the registry no longer lists are left alone: dropping one would
+    // destroy rows a device may still be holding unsynchronized.
+    let tx = conn.unchecked_transaction()?;
+    for def in entities_for(app) {
+        tx.execute_batch(&create_entity_table(def))?;
+        add_missing_columns(&tx, def)?;
     }
+    tx.execute_batch(&indexes)?;
+
+    // The version is still recorded: it is what stops an older build from
+    // opening a database it does not understand, and what `backup::verify`
+    // checks. Steps that transform *data* rather than shape belong here.
+    for version in (current + 1)..=SCHEMA_VERSION {
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
+            params![version, crate::util::now_ts()],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -301,39 +453,194 @@ mod tests {
 
     #[test]
     fn migrations_create_all_tables() {
-        let conn = open_memory().unwrap();
-        for def in ENTITIES {
+        let conn = open_memory(Domain::Sales).unwrap();
+        for def in entities_for(Domain::Sales) {
             let n: i64 = conn
                 .query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [def.table()], |r| r.get(0))
                 .unwrap();
             assert_eq!(n, 1, "missing table {}", def.table());
         }
         // idempotent
-        migrate(&conn).unwrap();
+        migrate(&conn, Domain::Sales).unwrap();
         assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+    }
+
+    /// Each application materializes its own half of the registry and nothing
+    /// else, and the index batch only names tables that exist.
+    #[test]
+    fn each_application_creates_only_its_own_tables() {
+        for (app, present, absent) in [
+            (Domain::Sales, "invoices", "stock_movements"),
+            (Domain::Stock, "users", "invoices"),
+        ] {
+            let conn = open_memory(app).unwrap();
+            let table_count = |name: &str| -> i64 {
+                conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [name], |r| r.get(0))
+                    .unwrap()
+            };
+            assert_eq!(table_count(present), 1, "{app:?} should have {present}");
+            assert_eq!(table_count(absent), 0, "{app:?} should not have {absent}");
+            for def in entities_for(app) {
+                assert_eq!(table_count(def.table()), 1, "{app:?} missing {}", def.table());
+            }
+        }
     }
 
     #[test]
     fn upsert_and_read_roundtrip_types() {
-        let conn = open_memory().unwrap();
-        let def = entity("batteries").unwrap();
+        let conn = open_memory(Domain::Sales).unwrap();
+        let def = entity("invoices").unwrap();
         let mut row = Map::new();
-        row.insert("id".into(), Value::from("b1"));
+        row.insert("id".into(), Value::from("i1"));
         row.insert("version".into(), Value::from(0));
         row.insert("created_at".into(), Value::from("t"));
         row.insert("updated_at".into(), Value::from("t"));
         row.insert("deleted".into(), Value::Bool(false));
-        row.insert("voltage".into(), serde_json::json!(48.5));
-        row.insert("sale_price".into(), Value::from(15000));
+        row.insert("bat_voltage".into(), serde_json::json!(48.5));
+        row.insert("amount".into(), Value::from(15000));
         upsert_row(&conn, def, &row, "pending", None).unwrap();
         upsert_row(&conn, def, &row, "synced", Some(7)).unwrap();
-        let back = get_row(&conn, "batteries", "b1").unwrap().unwrap();
+        let back = get_row(&conn, "invoices", "i1").unwrap().unwrap();
         assert_eq!(back["deleted"], Value::Bool(false));
-        assert_eq!(back["voltage"], serde_json::json!(48.5));
-        assert_eq!(back["sale_price"], Value::from(15000));
-        let seq: i64 = conn.query_row("SELECT server_seq FROM batteries WHERE id='b1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(back["bat_voltage"], serde_json::json!(48.5));
+        assert_eq!(back["amount"], Value::from(15000));
+        let seq: i64 = conn.query_row("SELECT server_seq FROM invoices WHERE id='i1'", [], |r| r.get(0)).unwrap();
         assert_eq!(seq, 7);
-        assert_eq!(get_sync_state(&conn, "batteries", "b1").unwrap().as_deref(), Some("synced"));
+        assert_eq!(get_sync_state(&conn, "invoices", "i1").unwrap().as_deref(), Some("synced"));
+    }
+
+    /// The shape that broke a shop's database: already stamped with the current
+    /// version, but missing a table the registry gained afterwards. Nothing in
+    /// the numbered steps would have run, and the index batch then failed on a
+    /// table that did not exist, so the application would not open at all.
+    #[test]
+    fn creates_a_table_the_registry_gained_after_the_last_stamp() {
+        let conn = open_memory(Domain::Sales).unwrap();
+        conn.execute_batch("DROP TABLE repair_problems; DROP TABLE repair_jobs;").unwrap();
+        // The database still claims to be fully migrated, exactly as a shop's
+        // would after upgrading to a build that added the tables.
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+
+        migrate(&conn, Domain::Sales).unwrap();
+
+        for table in ["repair_jobs", "repair_problems"] {
+            let n: i64 = conn
+                .query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "{table} should have been created");
+        }
+        // And the indexes that name those tables were applied, not skipped.
+        let idx: i64 = conn
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_repairs_kind'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(idx, 1);
+    }
+
+    /// The shape an older build left behind: `customers` without the columns the
+    /// invoice model added, and `schema_migrations` already stamped, because an
+    /// earlier version of this migration created the new tables but never
+    /// touched the existing one.
+    #[test]
+    fn adds_columns_an_older_database_is_missing() {
+        let conn = open_memory(Domain::Sales).unwrap();
+        conn.execute_batch(
+            "DROP TABLE customers;
+             CREATE TABLE customers (
+               id TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+               created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+               created_by TEXT, updated_by TEXT, origin_device TEXT,
+               deleted INTEGER NOT NULL DEFAULT 0,
+               code TEXT, full_name TEXT, father_name TEXT, phone TEXT, phone2 TEXT,
+               national_id TEXT, address TEXT, notes TEXT,
+               sync_state TEXT NOT NULL DEFAULT 'pending', server_seq INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO customers(id, version, created_at, updated_at, deleted, full_name, phone)
+               VALUES ('c1', 3, 't', 't', 0, 'احمد', '0700123456');",
+        )
+        .unwrap();
+
+        migrate(&conn, Domain::Sales).unwrap();
+
+        // Every registry column is now selectable, and the row is untouched.
+        let def = entity("customers").unwrap();
+        let cols: Vec<&str> = def.all_columns().map(|c| c.name).collect();
+        let back = query_one(
+            &conn,
+            &format!("SELECT {} FROM customers WHERE id = 'c1'", cols.join(", ")),
+            &[],
+            Some(def),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(back["full_name"], Value::from("احمد"));
+        assert_eq!(back["version"], Value::from(3), "existing data must survive");
+        assert_eq!(back["grandfather_name"], Value::Null);
+        assert_eq!(back["province"], Value::Null);
+
+        // And it stays repaired: running again changes nothing.
+        migrate(&conn, Domain::Sales).unwrap();
+        assert_eq!(scalar_i64(&conn, "SELECT count(*) FROM customers", &[]).unwrap(), 1);
+    }
+
+    /// A database made by an older build must gain the new tables rather than be
+    /// recreated: the shop's existing rows have to survive the upgrade.
+    #[test]
+    fn upgrades_an_older_database_in_place() {
+        let conn = open_memory(Domain::Sales).unwrap();
+        // Pretend this database stopped at version 1 and never saw `invoices`.
+        conn.execute("DELETE FROM schema_migrations WHERE version = 2", []).unwrap();
+        conn.execute_batch("DROP TABLE invoices").unwrap();
+        conn.execute(
+            "INSERT INTO customers(id, version, created_at, updated_at, deleted, full_name, phone)
+             VALUES ('c1', 1, 't', 't', 0, 'احمد', '0700123456')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&conn, Domain::Sales).unwrap();
+
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='invoices'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "the upgrade must create the invoices table");
+        assert_eq!(scalar_i64(&conn, "SELECT count(*) FROM customers", &[]).unwrap(), 1);
+    }
+
+    /// The repair has to happen on the path the application actually takes:
+    /// `open` an existing encrypted file, which migrates it.
+    #[test]
+    fn reopening_an_older_file_repairs_its_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nano.db");
+        let key = "33".repeat(32);
+        {
+            // A file left by a build that did not know the new columns.
+            let conn = open(&path, &key, Domain::Sales).unwrap();
+            conn.execute_batch(
+                "DROP TABLE customers;
+                 CREATE TABLE customers (
+                   id TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                   created_by TEXT, updated_by TEXT, origin_device TEXT,
+                   deleted INTEGER NOT NULL DEFAULT 0,
+                   code TEXT, full_name TEXT, father_name TEXT, phone TEXT, phone2 TEXT,
+                   national_id TEXT, address TEXT, notes TEXT,
+                   sync_state TEXT NOT NULL DEFAULT 'pending', server_seq INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO customers(id, version, created_at, updated_at, deleted, full_name, phone)
+                   VALUES ('c1', 1, 't', 't', 0, 'احمد', '0700123456');",
+            )
+            .unwrap();
+        }
+
+        let conn = open(&path, &key, Domain::Sales).unwrap();
+        let back = get_row(&conn, "customers", "c1").unwrap().unwrap();
+        assert_eq!(back["full_name"], Value::from("احمد"));
+        assert_eq!(back["province"], Value::Null);
+        assert_eq!(back["grandfather_name"], Value::Null);
     }
 
     #[test]
@@ -342,11 +649,11 @@ mod tests {
         let path = dir.path().join("nano.db");
         let key = "11".repeat(32);
         {
-            let conn = open(&path, &key).unwrap();
+            let conn = open(&path, &key, Domain::Sales).unwrap();
             conn.execute("INSERT INTO counters(name, value) VALUES ('x', 1)", []).unwrap();
         }
-        assert!(open(&path, &"22".repeat(32)).is_err());
-        let conn = open(&path, &key).unwrap();
+        assert!(open(&path, &"22".repeat(32), Domain::Sales).is_err());
+        let conn = open(&path, &key, Domain::Sales).unwrap();
         assert_eq!(scalar_i64(&conn, "SELECT value FROM counters WHERE name='x'", &[]).unwrap(), 1);
         // File must not contain the plaintext SQLite header.
         let bytes = std::fs::read(&path).unwrap();

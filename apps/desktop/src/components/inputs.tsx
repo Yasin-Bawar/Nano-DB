@@ -67,18 +67,42 @@ export function MoneyInput({ value, onChange, invalid, disabled, placeholder }: 
   );
 }
 
+/**
+ * Number input that lets a decimal actually be typed.
+ *
+ * Showing `String(value)` alone cannot work while someone is still typing:
+ * after "64." the parsed number is 64, which renders as "64" and eats the
+ * point the moment it is pressed — a rate like 64.5151 is unreachable. So the
+ * keystrokes are kept as text while the field has focus, and the number is
+ * reported alongside; leaving the field snaps the text back to the value the
+ * form actually holds.
+ */
 export function NumberInput({ value, onChange, min, max, step, className }: { value: number | null | undefined; onChange: (v: number | null) => void; min?: number; max?: number; step?: string; className?: string }) {
+  const [text, setText] = useState(value === null || value === undefined ? "" : String(value));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(value === null || value === undefined ? "" : String(value));
+  }, [value]);
   return (
     <Input
       inputMode="decimal"
       className={cx("num", className)}
-      value={value === null || value === undefined ? "" : String(value)}
+      value={text}
       min={min}
       max={max}
       step={step}
+      onFocus={() => (focused.current = true)}
+      onBlur={() => {
+        focused.current = false;
+        setText(value === null || value === undefined ? "" : String(value));
+      }}
       onChange={(e) => {
         const raw = enDigits(e.target.value).replace(",", ".");
+        setText(raw);
         if (raw.trim() === "") return onChange(null);
+        // "64." and "64.50" are valid things to be half way through typing,
+        // and both parse to a usable number; anything else leaves the stored
+        // value alone rather than replacing it with NaN.
         const n = Number(raw);
         if (!Number.isNaN(n)) onChange(n);
       }}
@@ -150,7 +174,8 @@ export interface CustomerOption {
   full_name: string;
   phone: string;
   code?: string;
-  balance?: number;
+  father_name?: string | null;
+  national_id?: string | null;
 }
 
 /** Type-ahead customer search (name, phone, tazkira or code). */
@@ -185,7 +210,7 @@ export function CustomerPicker({ value, onChange, autoFocus }: { value: Customer
       <Input
         autoFocus={autoFocus}
         value={q}
-        placeholder="نام، شماره تماس یا شماره تذکره مشتری..."
+        placeholder="جستجوی مشتری قبلی: نام، شماره تماس یا شماره تذکره..."
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onChange={(e) => {
@@ -206,8 +231,14 @@ export function CustomerPicker({ value, onChange, autoFocus }: { value: Customer
               onMouseDown={() => { onChange(c); setQ(""); }}
               className={cx("flex cursor-pointer justify-between px-3 py-2 text-sm", i === hi ? "bg-brand-50" : "hover:bg-slate-50")}
             >
-              <span className="font-medium">{c.full_name}</span>
-              <span className="text-slate-500 ltr">{c.phone}</span>
+              <span className="font-medium">
+                {c.full_name}
+                {c.father_name && <span className="ms-2 text-xs text-slate-400">ولد {c.father_name}</span>}
+              </span>
+              <span className="text-slate-500">
+                <span className="ltr">{c.phone}</span>
+                {c.national_id && <span className="ms-2 text-xs ltr">{c.national_id}</span>}
+              </span>
             </li>
           ))}
         </ul>

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
-  BarChart3, Battery, Bike, CloudOff, Cloud, FileText, KeyRound, LayoutDashboard, LogOut, Package, RefreshCw, Settings,
-  ShieldCheck, ShoppingCart, Users, Wallet, Wrench, UserCog, ScrollText, AlertTriangle,
+  BarChart3, BatteryCharging, Bike, CloudOff, Cloud, FileText, KeyRound, LayoutDashboard, LogOut, Receipt,
+  RefreshCw, Settings, Users, UserCog, ScrollText, AlertTriangle,
 } from "lucide-react";
 import type { AppStatus } from "../App";
 import { useAuth } from "../context/AuthContext";
@@ -14,35 +14,26 @@ import { ROLES } from "../lib/labels";
 import { Kbd, cx } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { ChangePasswordModal } from "../pages/ChangePasswordModal";
+import { UpdatePrompt } from "../components/UpdatePrompt";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../lib/api";
 
 type NavItem = { to: string; label: string; icon: React.ElementType; perm?: Permission; end?: boolean };
 
 const NAV: { title?: string; items: NavItem[] }[] = [
-  { items: [{ to: "/", label: "داشبورد", icon: LayoutDashboard, end: true }] },
   {
-    title: "فروش",
     items: [
-      { to: "/sales/new", label: "فاکتور جدید", icon: ShoppingCart, perm: "sales.create" },
-      { to: "/sales", label: "فاکتورها", icon: FileText, perm: "sales.view", end: true },
-      { to: "/payments", label: "پرداخت‌ها", icon: Wallet, perm: "payments.view" },
+      { to: "/", label: "فاکتور جدید", icon: Receipt, perm: "sales.create", end: true },
+      { to: "/invoices", label: "فاکتورها", icon: FileText, perm: "sales.view" },
       { to: "/customers", label: "مشتریان", icon: Users, perm: "customers.view" },
+      { to: "/dashboard", label: "داشبورد", icon: LayoutDashboard },
     ],
   },
   {
-    title: "گدام",
+    title: "تعمیرات",
     items: [
-      { to: "/bicycles", label: "بایسکل‌های برقی", icon: Bike, perm: "inventory.view" },
-      { to: "/batteries", label: "بتری‌ها", icon: Battery, perm: "inventory.view" },
-      { to: "/products", label: "پرزه و لوازم", icon: Package, perm: "inventory.view" },
-    ],
-  },
-  {
-    title: "پس از فروش",
-    items: [
-      { to: "/warranties", label: "گرانتی‌ها", icon: ShieldCheck, perm: "warranties.view" },
-      { to: "/service", label: "سرویس و ترمیم", icon: Wrench, perm: "service.view" },
+      { to: "/repairs/motorcycle", label: "تعمیر موترسایکل", icon: Bike, perm: "repairs.view" },
+      { to: "/repairs/battery", label: "تعمیر باتری", icon: BatteryCharging, perm: "repairs.view" },
     ],
   },
   {
@@ -135,9 +126,9 @@ export default function AppLayout({ status }: { status: AppStatus }) {
     const t = setInterval(() => setClock(new Date()), 30_000);
     return () => clearInterval(t);
   }, []);
-  useHotkey("F2", () => can("sales.create") && navigate("/sales/new"));
-  useHotkey("F3", () => can("customers.view") && navigate("/customers"));
-  useHotkey("F4", () => can("service.view") && navigate("/service"));
+  useHotkey("F2", () => can("sales.create") && navigate("/"));
+  useHotkey("F3", () => can("sales.view") && navigate("/invoices"));
+  useHotkey("F4", () => can("customers.view") && navigate("/customers"));
   useHotkey("ctrl+l", () => logout());
   if (!user) return null;
   return (
@@ -171,7 +162,7 @@ export default function AppLayout({ status }: { status: AppStatus }) {
                   >
                     <item.icon className="size-4.5" />
                     {item.label}
-                    {item.to === "/sales/new" && <span className="ms-auto"><Kbd>F2</Kbd></span>}
+                    {item.to === "/" && <span className="ms-auto"><Kbd>F2</Kbd></span>}
                   </NavLink>
                 ))}
               </div>
@@ -207,6 +198,7 @@ export default function AppLayout({ status }: { status: AppStatus }) {
         </main>
       </div>
       <ChangePasswordModal open={pwOpen || !!user.must_change_password} forced={!!user.must_change_password} onClose={() => setPwOpen(false)} />
+      <UpdatePrompt />
     </div>
   );
 }

@@ -12,7 +12,9 @@ interface AuthState {
   refreshUser: () => Promise<void>;
 }
 
-const Ctx = createContext<AuthState | null>(null);
+/** Exported so a test can mount a page with a signed-in user. */
+export const AuthContext = createContext<AuthState | null>(null);
+const Ctx = AuthContext;
 
 const ACTIVITY_PING_MS = 60_000;
 const CHECK_MS = 20_000;

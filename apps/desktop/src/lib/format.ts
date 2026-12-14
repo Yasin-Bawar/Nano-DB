@@ -36,6 +36,38 @@ export function parseAmount(input: string): number | null {
   return Number(cleaned);
 }
 
+/** "۳۰۰٫۵۰ $" — dollars keep their cents, unlike whole Afghani. */
+export function formatUsd(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  const fixed = Math.round(n * 100) / 100;
+  const [whole, cents] = fixed.toFixed(2).split(".");
+  const grouped = faDigits(Number(whole).toLocaleString("en-US").replace(/,/g, "٬"));
+  return `${grouped}${cents === "00" ? "" : "٫" + faDigits(cents)} $`;
+}
+
+/**
+ * The day's rate, in Afghani per one dollar, converting either way.
+ *
+ * The shop takes part of a price in dollars and part in Afghani, so the
+ * invoice records both plus the rate, and the total is whatever the two come
+ * to once the dollars are converted. Afghani are whole, so the conversion
+ * rounds; dollars keep two decimals.
+ */
+export function afnFromUsd(usd: number | null | undefined, rate: number | null | undefined): number | null {
+  if (!usd || !rate || rate <= 0) return null;
+  return Math.round(usd * rate);
+}
+
+export function usdFromAfn(afn: number | null | undefined, rate: number | null | undefined): number | null {
+  if (!afn || !rate || rate <= 0) return null;
+  return Math.round((afn / rate) * 100) / 100;
+}
+
+/** Everything the customer handed over, expressed in Afghani. */
+export function totalAfn(afn: number | null | undefined, usd: number | null | undefined, rate: number | null | undefined): number {
+  return (afn ?? 0) + (afnFromUsd(usd, rate) ?? 0);
+}
+
 export function todayIso(): string {
   const d = new Date();
   return isoFromParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -49,6 +81,20 @@ export function addDaysIso(iso: string, days: number) {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
   return isoFromParts(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+/**
+ * Add calendar months, clamping the day to the month's length. Mirrors
+ * `nano_core::util::add_months` so the expiry dates the invoice form previews
+ * are the same ones the server will store.
+ */
+export function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const total = y * 12 + (m - 1) + months;
+  const ny = Math.floor(total / 12);
+  const nm = total - ny * 12 + 1;
+  const lastDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return isoFromParts(ny, nm, Math.min(d, lastDay));
 }
 
 /** Gregorian ISO date -> Solar Hijri parts. */

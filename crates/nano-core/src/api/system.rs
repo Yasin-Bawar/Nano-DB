@@ -11,7 +11,7 @@ use super::{p, settings, Api};
 use crate::auth::{check_password_policy, hash_password};
 use crate::db;
 use crate::error::{ApiError, ApiResult};
-use crate::keystore::DEVICE_TOKEN;
+use crate::keystore::{API_KEY, DEVICE_TOKEN};
 use crate::session::Ctx;
 use crate::sync::{self, normalize_server_url};
 use crate::util::{new_id, now_ts};
@@ -96,7 +96,12 @@ pub fn create_store(api: &Api, conn: &Connection, params: Value) -> ApiResult<Va
     user.insert("active".into(), json!(true));
     user.insert("must_change_password".into(), json!(false));
     let user = w.create("users", user)?;
-    settings::write_defaults(&w)?;
+    settings::write_defaults(&w, api.domain)?;
+    // The warehouse cannot record a movement before it has somewhere to move
+    // stock from and to, so the store house and the shop exist from the start.
+    if api.domain == nano_shared::Domain::Stock {
+        super::catalog::write_default_locations(&w)?;
+    }
     settings::put(&w, "store_name", a.store_name.trim())?;
     settings::put(&w, "store_phone", a.store_phone.trim())?;
     settings::put(&w, "store_address", a.store_address.trim())?;
@@ -115,6 +120,10 @@ struct JoinStore {
     device_name: String,
     admin_username: String,
     admin_password: String,
+    /// The backend's publishable key, when it needs one. Supabase does; the
+    /// NANO Sales server does not, and leaves this empty.
+    #[serde(default)]
+    api_key: Option<String>,
 }
 
 /// First run on an additional computer: register with the server using an
@@ -139,6 +148,7 @@ pub fn join_store(api: &Api, params: Value) -> ApiResult<Value> {
         admin_password: Some(a.admin_password),
         requested_code: None,
     };
+    store_api_key(api, a.api_key.as_deref())?;
     do_register(api, &a.server_url, req)?;
     let report = sync_now(api, None)?;
     let conn = api.conn.lock().unwrap();
@@ -157,6 +167,8 @@ struct RegisterParams {
     admin_username: Option<String>,
     #[serde(default)]
     admin_password: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
 }
 
 /// Connect an already configured computer to the cloud server.
@@ -177,6 +189,7 @@ pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> 
         admin_password: a.admin_password.filter(|s| !s.is_empty()),
         requested_code: has_documents.then_some(code),
     };
+    store_api_key(api, a.api_key.as_deref())?;
     do_register(api, &a.server_url, req)?;
     {
         let conn = api.conn.lock().unwrap();
@@ -186,9 +199,20 @@ pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> 
     Ok(json!({ "ok": true, "sync": report.ok() }))
 }
 
+/// Remember the backend's publishable key before registering, because the
+/// registration call itself already needs it.
+fn store_api_key(api: &Api, key: Option<&str>) -> ApiResult<()> {
+    match key.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k) => api.secrets.set(API_KEY, k),
+        // Not sent: keep whatever is stored, so re-registering an already
+        // configured computer does not require retyping it.
+        None => Ok(()),
+    }
+}
+
 fn do_register(api: &Api, server_url: &str, req: RegisterRequest) -> ApiResult<()> {
     let url = normalize_server_url(server_url)?;
-    let transport = (api.transport)(&url, None)?;
+    let transport = (api.transport)(&url, api.transport_secret(None)?)?;
     transport.health()?;
     let resp = transport.register(&req)?;
     if resp.device_id != api.device_id {
@@ -224,7 +248,8 @@ pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
         st.running = true;
         st.last_attempt_at = Some(now_ts());
     }
-    let result = (api.transport)(&url, Some(token)).and_then(|t| sync::run(&api.conn, t.as_ref(), &api.device_id));
+    let result = (api.transport)(&url, api.transport_secret(Some(&token))?)
+        .and_then(|t| sync::run(&api.conn, t.as_ref(), &api.device_id));
     let mut st = api.status.lock().unwrap();
     st.running = false;
     match &result {
@@ -262,8 +287,8 @@ pub fn recover_server_restore(api: &Api, ctx: &Ctx) -> ApiResult<Value> {
     let token = token.ok_or_else(|| ApiError::new("DEVICE_UNAUTHORIZED", "کلید دستگاه پیدا نشد. لطفاً دستگاه را دوباره ثبت کنید."))?;
     let queued = {
         let _guard = api.sync_lock.lock().unwrap();
-        let transport = (api.transport)(&url, Some(token))?;
-        sync::recover_after_server_restore(&api.conn, transport.as_ref())?
+        let transport = (api.transport)(&url, api.transport_secret(Some(&token))?)?;
+        sync::recover_after_server_restore(&api.conn, transport.as_ref(), api.domain)?
     };
     {
         let conn = api.conn.lock().unwrap();

@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "NANO — مدیریت فروشگاه بایسکل برقی",
+        "title": "NANO — مدیریت فروشگاه سیکل برقی",
         "width": 1366,
         "height": 800,
         "minWidth": 1100,
@@ -42,12 +42,15 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["msi", "nsis"],
+    "targets": [
+      "msi",
+      "nsis"
+    ],
     "publisher": "NANO",
     "copyright": "© NANO",
     "category": "Business",
-    "shortDescription": "NANO — مدیریت فروشگاه بایسکل برقی",
-    "longDescription": "مدیریت مشتریان، گدام بایسکل و بتری، فروش، پرداخت، گرانتی و سرویس — آفلاین و همگام با سرور مرکزی.",
+    "shortDescription": "NANO — مدیریت فروشگاه سیکل برقی",
+    "longDescription": "مدیریت مشتریان، گدام سیکل برقی و باتری، فروش، پرداخت، گرانتی و سرویس — آفلاین و همگام با سرور مرکزی.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -56,14 +59,19 @@
     ],
     "createUpdaterArtifacts": false,
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
       "allowDowngrades": false,
       "wix": {
         "upgradeCode": "6c1d9a52-8f0e-4f7b-9a3c-2b5e7d1f4a60"
       },
       "nsis": {
-        "installMode": "both",
-        "languages": ["Persian", "English"],
+        "installMode": "currentUser",
+        "languages": [
+          "Persian",
+          "English"
+        ],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico"
       }
@@ -71,9 +79,13 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_YOUR_UPDATER_PUBLIC_KEY",
-      "endpoints": ["https://updates.example.com/nano/latest.json"],
-      "windows": { "installMode": "passive" }
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJEQUYxMDBCRkE4NEY1NkMKUldSczlZVDZDeEN2dmRGaHhEYnlHbHZLdHdsUktUeldGbTFSK3ZpbzByc01MaG5LVjFmdlpQQ08K",
+      "endpoints": [
+        "https://github.com/Yasin-Bawar/Nano-DB/releases/latest/download/latest-sales.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
