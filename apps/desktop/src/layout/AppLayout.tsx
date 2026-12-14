@@ -49,7 +49,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
 ];
 
 export interface SyncStatus {
-  device: { code: string; registered: boolean; server_url: string | null; name: string };
+  device: { code: string; registered: boolean; server_url: string | null; name: string ; server_built_in?: boolean };
   pending_groups: number;
   conflicts: number;
   last_sync_at: string | null;

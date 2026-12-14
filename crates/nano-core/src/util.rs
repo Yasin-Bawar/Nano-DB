@@ -36,6 +36,19 @@ pub fn random_token(bytes: usize) -> String {
     hex::encode(buf)
 }
 
+/// A new device key. Thirty-two random bytes, hex encoded, matching what the
+/// axum server issues so a database may be reached either way.
+pub fn new_token() -> String {
+    random_token(32)
+}
+
+/// How a device key is stored: only the hash is ever written down, so reading
+/// the `devices` table does not hand over the keys themselves.
+pub fn hash_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
 /// Normalise Persian/Dari text: Arabic Yeh/Kaf to Persian forms, Persian and
 /// Arabic-Indic digits to ASCII, trimmed with single spaces.
 pub fn normalize_text(s: &str) -> String {

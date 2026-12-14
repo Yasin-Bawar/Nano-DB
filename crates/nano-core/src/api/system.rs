@@ -44,6 +44,11 @@ pub fn device_info(conn: &Connection) -> ApiResult<Value> {
     Ok(db::query_one(conn, "SELECT id, name, code, registered, server_url, created_at FROM device", &[], None)?
         .map(|mut v| {
             v["registered"] = json!(v["registered"] == json!(1));
+            // Whether the online database is compiled in. The synchronization
+            // page uses this to stop asking for an address: in a release build
+            // there is nothing for the shop to decide, and a field that cannot
+            // change anything is worse than no field.
+            v["server_built_in"] = json!(crate::pg::builtin_database_url().is_some());
             v
         })
         .unwrap_or(Value::Null))
@@ -210,8 +215,21 @@ fn store_api_key(api: &Api, key: Option<&str>) -> ApiResult<()> {
     }
 }
 
+/// Where the online database is.
+///
+/// A release build carries it (`NANO_DATABASE_URL`), so no shop ever types a
+/// connection string and no synchronization page can point a computer
+/// somewhere else. What a device row happens to hold is only used by a
+/// development build, which has nothing compiled in.
+fn online_url(stored: Option<String>) -> Option<String> {
+    crate::pg::builtin_database_url().or(stored)
+}
+
 fn do_register(api: &Api, server_url: &str, req: RegisterRequest) -> ApiResult<()> {
-    let url = normalize_server_url(server_url)?;
+    let url = match online_url(None) {
+        Some(built_in) => built_in,
+        None => normalize_server_url(server_url)?,
+    };
     let transport = (api.transport)(&url, api.transport_secret(None)?)?;
     transport.health()?;
     let resp = transport.register(&req)?;
@@ -237,7 +255,7 @@ pub fn sync_now(api: &Api, ctx: Option<&Ctx>) -> ApiResult<Value> {
         let conn = api.conn.lock().unwrap();
         conn.query_row("SELECT registered, server_url FROM device", [], |r| Ok((r.get::<_, i64>(0)? == 1, r.get(1)?)))?
     };
-    let Some(url) = url.filter(|_| registered) else {
+    let Some(url) = online_url(url).filter(|_| registered) else {
         return Err(ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"));
     };
     let token = api.secrets.get(DEVICE_TOKEN)?.ok_or_else(|| {
@@ -282,7 +300,7 @@ pub fn recover_server_restore(api: &Api, ctx: &Ctx) -> ApiResult<Value> {
         let _guard = api.sync_lock.lock().unwrap();
         let conn = api.conn.lock().unwrap();
         let url: Option<String> = conn.query_row("SELECT server_url FROM device WHERE registered = 1", [], |r| r.get(0)).optional()?.flatten();
-        (url.ok_or_else(|| ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"))?, api.secrets.get(DEVICE_TOKEN)?)
+        (online_url(url).ok_or_else(|| ApiError::business("این کمپیوتر هنوز به سرور مرکزی وصل نشده است"))?, api.secrets.get(DEVICE_TOKEN)?)
     };
     let token = token.ok_or_else(|| ApiError::new("DEVICE_UNAUTHORIZED", "کلید دستگاه پیدا نشد. لطفاً دستگاه را دوباره ثبت کنید."))?;
     let queued = {

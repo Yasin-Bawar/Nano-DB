@@ -28,7 +28,7 @@ export interface AppStatus {
   initialized: boolean;
   store_name: string;
   version: string;
-  device: { id: string; name: string; code: string; registered: boolean; server_url: string | null };
+  device: { id: string; name: string; code: string; registered: boolean; server_url: string | null ; server_built_in?: boolean };
 }
 
 /**

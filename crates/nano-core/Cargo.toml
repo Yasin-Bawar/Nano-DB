@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+build = "build.rs"
+
 [dependencies]
 nano-shared = { path = "../nano-shared" }
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
@@ -20,6 +22,13 @@ sha2.workspace = true
 zeroize.workspace = true
 log.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+# The online database, reached directly rather than through a service of our
+# own. The blocking client, because every other call in this crate is
+# blocking: an async runtime here would have to be driven from the Tauri
+# command thread for no gain.
+postgres = { version = "0.19", features = ["with-serde_json-1", "with-uuid-1", "with-chrono-0_4"] }
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # Shelf labels. Rendered to SVG in the core rather than in the browser, so a
 # label prints with no network and no script running in the print view.
 qrcode = { version = "0.15.0", default-features = false, features = ["svg", "std"] }

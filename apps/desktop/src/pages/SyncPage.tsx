@@ -86,9 +86,28 @@ function ConflictCard({ c, onResolved }: { c: any; onResolved: () => void }) {
   );
 }
 
-function RegisterDevice({ onDone }: { onDone: () => void }) {
+/**
+ * What to show for the address this computer synchronizes with.
+ *
+ * A PostgreSQL connection string carries the password, so it is never put on
+ * screen: the host alone says as much as anyone needs, and a screenshot of
+ * this page should not hand over the database.
+ */
+function describeServer(url: string | null): string {
+  if (!url) return "—";
+  if (/^postgres(ql)?:\/\//i.test(url)) {
+    const host = url.replace(/^postgres(ql)?:\/\//i, "").split("@").pop()?.split("/")[0] ?? "";
+    return host ? `پایگاه داده ${host.split(":")[0]}` : "پایگاه داده آنلاین";
+  }
+  return url;
+}
+
+function RegisterDevice({ onDone, builtIn }: { onDone: () => void; builtIn: boolean }) {
   const toast = useToast();
   const [url, setUrl] = useState("https://");
+  // With the database compiled in there is no bootstrap token to type: the
+  // first computer on an empty database simply registers, and every later one
+  // proves itself with an administrator's password.
   const [mode, setMode] = useState<"admin" | "token">("admin");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -118,8 +137,16 @@ function RegisterDevice({ onDone }: { onDone: () => void }) {
       </p>
       <form className="grid max-w-2xl gap-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <ErrorBox message={err} />
-        <Field label="آدرس سرور" hint="آدرس را از مسئول فنی بگیرید، مثلاً https://nano.example.com"><Input value={url} onChange={(e) => setUrl(e.target.value)} className="ltr text-left" /></Field>
-        <Tabs value={mode} onChange={setMode} tabs={[{ value: "admin", label: "با حساب مدیر سرور" }, { value: "token", label: "با کد راه‌اندازی (سرور جدید)" }]} />
+        {builtIn ? (
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            آدرس پایگاه داده آنلاین در خود برنامه تنظیم شده است؛ نیازی به وارد کردن آن نیست.
+          </p>
+        ) : (
+          <Field label="آدرس سرور" hint="آدرس را از مسئول فنی بگیرید، مثلاً https://nano.example.com"><Input value={url} onChange={(e) => setUrl(e.target.value)} className="ltr text-left" /></Field>
+        )}
+        {!builtIn && (
+          <Tabs value={mode} onChange={setMode} tabs={[{ value: "admin", label: "با حساب مدیر سرور" }, { value: "token", label: "با کد راه‌اندازی (سرور جدید)" }]} />
+        )}
         {mode === "admin" ? <>
           <Field label="نام کاربری مدیر"><Input value={username} onChange={(e) => setUsername(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
           <Field label="رمز عبور مدیر" hint="رمز فقط برای همین درخواست به سرور فرستاده می‌شود و در این کمپیوتر ذخیره نمی‌شود."><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="ltr text-left" autoComplete="off" /></Field>
@@ -197,7 +224,7 @@ export default function SyncPage() {
           <Card title={<span className="flex items-center gap-2"><Server className="size-5 text-slate-400" />این کمپیوتر</span>}>
             <InfoRow label="نام">{s.device.name}</InfoRow>
             <InfoRow label="کد دستگاه"><span className="ltr font-mono">{s.device.code}</span></InfoRow>
-            <InfoRow label="سرور">{s.device.registered ? <span className="ltr text-xs">{s.device.server_url}</span> : <Badge tone="amber">وصل نشده</Badge>}</InfoRow>
+            <InfoRow label="سرور">{s.device.registered ? <Badge tone="green">{s.device.server_built_in ? "پایگاه داده آنلاین" : describeServer(s.device.server_url)}</Badge> : <Badge tone="amber">وصل نشده</Badge>}</InfoRow>
           </Card>
           <Card title="وضعیت اتصال">
             <div className="mb-2 flex items-center gap-2 text-lg font-semibold">
@@ -228,7 +255,7 @@ export default function SyncPage() {
       <ConfirmDialog open={recoverAsk} title="ارسال دوباره اطلاعات به سرور"
         message="پایگاه داده سرور از یک نسخه پشتیبان قدیمی‌تر بازگردانی شده است. اطلاعاتی که در این کمپیوتر هست و در سرور نیست دوباره ارسال می‌شود. هیچ اطلاعاتی از این کمپیوتر حذف نمی‌شود. این کار را در هر کمپیوتر فروشگاه یک بار انجام دهید."
         confirmLabel="ارسال دوباره" onConfirm={recover} onClose={() => setRecoverAsk(false)} />
-      {s && !s.device.registered && can("settings.manage") && <div className="mt-4"><RegisterDevice onDone={reloadAll} /></div>}
+      {s && !s.device.registered && can("settings.manage") && <div className="mt-4"><RegisterDevice onDone={reloadAll} builtIn={!!s.device.server_built_in} /></div>}
       {manage && (
         <div className="mt-6">
           <Tabs value={tab} onChange={setTab} tabs={[

@@ -10,7 +10,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use nano_core::keystore::platform_store;
-use nano_core::sync::http_factory;
+use nano_core::pg::pg_factory;
 use nano_core::{Api, ApiError, Domain};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -33,7 +33,7 @@ impl AppState {
 
 fn open_api(data_dir: &std::path::Path) -> Result<Arc<Api>, ApiError> {
     let secrets = Arc::from(platform_store(data_dir, "default"));
-    Api::open(data_dir, secrets, http_factory(), Domain::Sales).map(Arc::new)
+    Api::open(data_dir, secrets, pg_factory(Domain::Sales), Domain::Sales).map(Arc::new)
 }
 
 /// The single entry point used by the user interface.

@@ -55,6 +55,13 @@ pub fn http_factory() -> TransportFactory {
 pub fn normalize_server_url(url: &str) -> ApiResult<String> {
     let url = url.trim().trim_end_matches('/');
     let lower = url.to_ascii_lowercase();
+    // A PostgreSQL connection string is not an address to be normalised: the
+    // scheme carries its own credentials and options, and trimming or
+    // lower-casing it would change what it means. It is always encrypted in
+    // transit, so the HTTPS rule below has nothing to add.
+    if crate::pg::is_postgres_url(url) {
+        return Ok(url.to_string());
+    }
     let local = lower.starts_with("http://localhost") || lower.starts_with("http://127.0.0.1");
     if lower.starts_with("https://") && url.len() > 8 {
         return Ok(url.to_string());

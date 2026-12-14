@@ -44,6 +44,11 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       NANO_UPDATER_PUBKEY: ${{ secrets.NANO_UPDATER_PUBKEY }}
+      # The online database, compiled into the installer by `option_env!` so no
+      # shop ever types a connection string. Anyone holding the installer can
+      # read it back out, so the role it names should be able to do no more
+      # than the application needs.
+      NANO_DATABASE_URL: ${{ secrets.NANO_DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
