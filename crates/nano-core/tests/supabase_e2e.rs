@@ -2,8 +2,8 @@
 //!
 //! `supabase_schema.rs` checks the migrations *statically* — that every
 //! registry column is there and that nothing but the sync functions is
-//! granted. This suite actually runs them: it applies the four migrations to a
-//! throwaway database and drives `sync_register`, `sync_push` and `sync_pull`
+//! granted. This suite actually runs them: it applies the migrations to a
+//! throwaway database of its own and drives `sync_register`, `sync_push` and `sync_pull`
 //! as a device would.
 //!
 //! It calls the functions over SQL rather than over PostgREST on purpose. The
@@ -25,15 +25,74 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("003_sync", include_str!("../../../db/supabase/migrations/003_sync.sql")),
     ("004_security", include_str!("../../../db/supabase/migrations/004_security.sql")),
     ("005_production", include_str!("../../../db/supabase/migrations/005_production_sales_approval.sql")),
+    ("006_accounting", include_str!("../../../db/supabase/migrations/006_accounting.sql")),
 ];
 
 const BOOTSTRAP: &str = "bootstrap-token-for-tests";
 
-/// A fresh schema with the migrations applied, or `None` when no database was
-/// configured.
+/// What PostgreSQL actually objected to.
+///
+/// `tokio_postgres::Error` displays as the bare words "db error": the severity,
+/// SQLSTATE, message and position all sit in the wrapped `DbError`, so a
+/// failing migration otherwise reports nothing a reader can act on.
+fn explain(e: &tokio_postgres::Error) -> String {
+    let Some(db) = e.as_db_error() else { return e.to_string() };
+    let mut out = format!("[{}] {}", db.code().code(), db.message());
+    for (label, value) in [("detail", db.detail()), ("hint", db.hint()), ("where", db.where_())] {
+        if let Some(v) = value {
+            out.push_str(&format!("\n    {label}: {v}"));
+        }
+    }
+    out
+}
+
+/// A database of this test's own, with the migrations applied, or `None` when
+/// none was configured.
+///
+/// Every test gets a separate database, the way `nano-server/tests/e2e.rs`
+/// already does. This suite used to share the one database named in the
+/// connection string and begin each test by dropping the `stock` schema, which
+/// holds together only while a single test runs: `cargo test` runs them
+/// concurrently, so each was dropping the schema its siblings were still
+/// migrating into, and all of them died partway through a migration.
 async fn fresh() -> Option<Client> {
-    let url = std::env::var("NANO_SUPABASE_TEST_URL").ok()?;
-    let (client, connection) = tokio_postgres::connect(&url, NoTls).await.expect("connect");
+    let base = std::env::var("NANO_SUPABASE_TEST_URL").ok()?;
+    let config: tokio_postgres::Config =
+        base.parse().unwrap_or_else(|e| panic!("NANO_SUPABASE_TEST_URL is not a connection string: {e}"));
+    let db_name = format!("nano_supabase_{}", uuid::Uuid::new_v4().simple());
+
+    {
+        let (admin, connection) = config.connect(NoTls).await.expect("connect to the configured database");
+        let handle = tokio::spawn(async move {
+            if let Err(e) = connection.await {
+                eprintln!("admin connection error: {e}");
+            }
+        });
+        // Deliberately not inside a transaction: PostgreSQL refuses CREATE
+        // DATABASE in one, and `batch_execute` wraps nothing of its own.
+        //
+        // Creating a database copies a template, and PostgreSQL refuses while
+        // anything else is connected to that template (SQLSTATE 55006). With
+        // the whole suite starting at once some of these calls overlap, so a
+        // refusal on that ground is waited out rather than failed on.
+        let mut attempt = 0;
+        loop {
+            match admin.batch_execute(&format!("create database {db_name}")).await {
+                Ok(()) => break,
+                Err(e) if attempt < 20 && e.as_db_error().map(|d| d.code().code()) == Some("55006") => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(e) => panic!("create database {db_name}: {}", explain(&e)),
+            }
+        }
+        drop(admin);
+        let _ = handle.await;
+    }
+
+    let mut config = config;
+    config.dbname(&db_name);
+    let (client, connection) = config.connect(NoTls).await.expect("connect to the test database");
     tokio::spawn(async move {
         if let Err(e) = connection.await {
             eprintln!("connection error: {e}");
@@ -41,21 +100,21 @@ async fn fresh() -> Option<Client> {
     });
 
     // Supabase has these roles and schema; a plain PostgreSQL does not, so
-    // create what the migrations expect.
+    // create what the migrations expect. Schemas belong to the new database and
+    // cannot collide, but roles are shared by the whole cluster: with the tests
+    // running at once, two can reach this at the same moment and the loser of
+    // that race must carry on rather than fail.
     client
         .batch_execute(
             "create schema if not exists extensions;
-             do $$ begin
-               if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
-               if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
-             end $$;
-             drop schema if exists stock cascade;",
+             do $$ begin create role anon; exception when duplicate_object then null; end $$;
+             do $$ begin create role authenticated; exception when duplicate_object then null; end $$;",
         )
         .await
-        .expect("prepare");
+        .unwrap_or_else(|e| panic!("prepare: {}", explain(&e)));
 
     for (name, sql) in MIGRATIONS {
-        client.batch_execute(sql).await.unwrap_or_else(|e| panic!("migration {name} failed: {e}"));
+        client.batch_execute(sql).await.unwrap_or_else(|e| panic!("migration {name} failed: {}", explain(&e)));
     }
     // The bootstrap token is read with `current_setting`, which is how the
     // operator supplies it without putting it in a table.
@@ -67,7 +126,7 @@ async fn fresh() -> Option<Client> {
 }
 
 async fn call(c: &Client, sql: &str, args: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> Value {
-    c.query_one(sql, args).await.unwrap_or_else(|e| panic!("{sql}: {e}")).get(0)
+    c.query_one(sql, args).await.unwrap_or_else(|e| panic!("{sql}: {}", explain(&e))).get(0)
 }
 
 /// Register a first device the way a new warehouse computer does.

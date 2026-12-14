@@ -41,6 +41,8 @@ tempfile = "3"
 # Only for `tests/supabase_e2e.rs`, which applies `db/supabase/migrations` to a
 # real PostgreSQL and exercises the sync functions. That suite is skipped
 # unless NANO_SUPABASE_TEST_URL is set, so a normal `cargo test` needs no
-# database; the production core never talks to PostgreSQL directly.
+# database. The asynchronous client is the tests' alone: `pg.rs` reaches the
+# online database with the blocking one, because every other call in this
+# crate is blocking.
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-uuid-1"] }
