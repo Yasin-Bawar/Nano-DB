@@ -7,3 +7,8 @@ dist/
 *.key
 apps/desktop/src-tauri/gen/schemas/
 coverage/
+
+# Local application data directories, and any key inside them.
+nano-acct-data/
+nano-sales-data/
+*.secret

@@ -116,8 +116,9 @@ describe("new invoice form", () => {
     // Defaults: 12 months of battery warranty and 12 of free tune-ups. The
     // hints under each field preview the date the core will store.
     await waitFor(() => expect(screen.getAllByText(`تا ${formatDate(addMonthsIso(today, 12))}`).length).toBe(2));
-    // The sale date is shown as read-only, because the server stamps it.
-    expect(screen.getByText("خودکار — قابل تغییر نیست")).toBeInTheDocument();
+    // The sale date defaults to today but stays editable: a shop that falls
+    // behind has to be able to enter yesterday's invoices.
+    expect(screen.getByText("خودکار روی امروز — برای ثبت فاکتورهای قدیمی تغییر دهید")).toBeInTheDocument();
   });
 
   it("sends the customer and the goods as one invoices.create call", async () => {

@@ -46,4 +46,33 @@ for (const app of ["desktop", "parts"]) {
   edit(`apps/${app}/src-tauri/tauri.conf.json`, /^  "version": "\d+\.\d+\.\d+",$/m, `  "version": "${version}",`);
 }
 
+// Cargo.lock records the version of every workspace crate too, and CI builds
+// with `--locked`, which refuses to run when the lock disagrees with the
+// manifest. Leaving it behind turns a release into a failed build whose
+// message ("cannot update the lock file") never mentions the version.
+//
+// Done line by line rather than with a pattern: in the lock a crate's version
+// is always the line directly after its name, and that is easier to be sure
+// of than an escaped regular expression.
+{
+  const path = join(root, "Cargo.lock");
+  const members = new Set(["nano-shared", "nano-core", "nano-server", "nano-desktop", "nano-parts"]);
+  const lines = readFileSync(path, "utf8").split("\n");
+  let changed = 0;
+  for (let i = 0; i < lines.length - 1; i++) {
+    const name = /^name = "(.+)"\r?$/.exec(lines[i]);
+    if (!name || !members.has(name[1])) continue;
+    const next = lines[i + 1];
+    const updated = next.replace(/^version = "\d+\.\d+\.\d+"/, `version = "${version}"`);
+    if (updated !== next) {
+      lines[i + 1] = updated;
+      changed++;
+    }
+  }
+  if (changed) {
+    writeFileSync(path, lines.join("\n"));
+    console.log(`  Cargo.lock (${changed} workspace crates)`);
+  }
+}
+
 console.log(`\nNext:\n  git commit -am "Release ${version}"\n  git tag v${version} && git push --follow-tags`);
