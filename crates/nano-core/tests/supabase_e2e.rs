@@ -104,11 +104,19 @@ async fn fresh() -> Option<Client> {
     // cannot collide, but roles are shared by the whole cluster: with the tests
     // running at once, two can reach this at the same moment and the loser of
     // that race must carry on rather than fail.
+    //
+    // Which error that loser sees depends on how far the winner got. Once the
+    // role is committed PostgreSQL reports `duplicate_object`; when both
+    // statements are in flight the loser instead trips the unique index behind
+    // `pg_authid`, which is a plain `unique_violation`. Both mean the role is
+    // there, which is all this needs.
     client
         .batch_execute(
             "create schema if not exists extensions;
-             do $$ begin create role anon; exception when duplicate_object then null; end $$;
-             do $$ begin create role authenticated; exception when duplicate_object then null; end $$;",
+             do $$ begin create role anon;
+               exception when duplicate_object or unique_violation then null; end $$;
+             do $$ begin create role authenticated;
+               exception when duplicate_object or unique_violation then null; end $$;",
         )
         .await
         .unwrap_or_else(|e| panic!("prepare: {}", explain(&e)));

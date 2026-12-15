@@ -37,7 +37,19 @@ fn column_sql(def: &EntityDef, name: &str, kind: ColKind) -> String {
         "created_at" | "updated_at" => " not null",
         _ => "",
     };
-    let ty = if name == "id" && def.name != "settings" { "uuid" } else { ty };
+    // A column that points at another row holds a UUID, exactly like the `id`
+    // it refers to. Without this every foreign key in 002_constraints.sql is
+    // refused, because PostgreSQL will not match `text` against `uuid`
+    // (SQLSTATE 42804, "constraint cannot be implemented").
+    //
+    // Three names end in `_id` without naming a row: the audit log records who
+    // acted and on what as free text, so that a deleted user still reads
+    // sensibly, and a national identity number is a number printed on a card,
+    // not a key into anything. The hand-written sales schema draws the line in
+    // the same place.
+    const NOT_A_REFERENCE: [&str; 3] = ["user_id", "entity_id", "national_id"];
+    let points_at_a_row = name.ends_with("_id") && !NOT_A_REFERENCE.contains(&name);
+    let ty = if (name == "id" && def.name != "settings") || points_at_a_row { "uuid" } else { ty };
     format!("  {name} {ty}{extra}")
 }
 
