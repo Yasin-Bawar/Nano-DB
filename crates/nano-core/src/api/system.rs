@@ -226,9 +226,21 @@ fn online_url(stored: Option<String>) -> Option<String> {
 }
 
 fn do_register(api: &Api, server_url: &str, req: RegisterRequest) -> ApiResult<()> {
+    let supplied = server_url.trim();
     let url = match online_url(None) {
-        Some(built_in) => built_in,
-        None => normalize_server_url(server_url)?,
+        // The address is compiled in, so nothing the caller passes can send
+        // this computer somewhere else -- that is the point of compiling it in.
+        // An address that is passed anyway is still checked, so that a
+        // development build and a release build agree about what counts as a
+        // valid one, and so a caller who passes a bad address is told rather
+        // than having it silently dropped.
+        Some(built_in) => {
+            if !supplied.is_empty() {
+                normalize_server_url(supplied)?;
+            }
+            built_in
+        }
+        None => normalize_server_url(supplied)?,
     };
     let transport = (api.transport)(&url, api.transport_secret(None)?)?;
     transport.health()?;
