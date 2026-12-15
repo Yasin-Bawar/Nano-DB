@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "NANO",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "identifier": "af.nano.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
