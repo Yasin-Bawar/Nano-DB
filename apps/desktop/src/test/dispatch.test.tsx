@@ -64,6 +64,14 @@ describe("sending parts to the shop", () => {
     // The field offers names used before — covered in `worker-input.test.tsx`;
     // here the point is what the finished request sends.
     const nameBox = await screen.findByPlaceholderText(/نام کارگری که جنس را می‌برد/);
+    // The names come from `stock.workers`, fetched once when the field
+    // mounts. Typing before that call resolves leaves nothing to match, and
+    // the suggestion then appears only when it lands -- so wait for the list
+    // rather than for a race: focusing offers every known name, and seeing one
+    // proves the fetch is in.
+    await userEvent.click(nameBox);
+    await screen.findByRole("button", { name: /احمد/ });
+
     await userEvent.type(nameBox, "احمد");
     expect(await screen.findByRole("button", { name: /احمد/ })).toBeInTheDocument();
 

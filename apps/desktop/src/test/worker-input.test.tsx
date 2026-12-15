@@ -36,6 +36,12 @@ describe("the worker name box", () => {
     render(<Harness />);
 
     const box = screen.getByPlaceholderText(/نام کارگری/);
+    // The names arrive from `stock.workers` after the field mounts, so wait
+    // for them rather than typing into an empty list and hoping the fetch
+    // lands inside the assertion's window. Focusing offers every name.
+    await userEvent.click(box);
+    await screen.findByRole("button", { name: /محمود/ });
+
     await userEvent.type(box, "اح");
 
     // Only the matching name is offered, with how often he has collected.
