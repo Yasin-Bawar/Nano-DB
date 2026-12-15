@@ -133,7 +133,7 @@ declare
   users_exist boolean;
   is_bootstrap boolean := false;
   new_token text;
-  code text;
+  dev_code text;
   u stock.users;
 begin
   if dev_id is null then
@@ -164,32 +164,35 @@ begin
 
   new_token := encode(extensions.gen_random_bytes(32), 'hex');
 
+  -- `dev_code`, not `code`: a PL/pgSQL variable sharing a name with a column
+  -- of a table the body queries makes every mention of it ambiguous, and
+  -- PostgreSQL refuses the statement (SQLSTATE 42702) rather than guess.
   -- A computer that has already issued document numbers keeps its code, or its
   -- next invoice number could collide with another computer's.
   if requested is not null and not exists (
        select 1 from stock.devices where code = requested and id <> dev_id) then
-    code := requested;
+    dev_code := requested;
   else
-    select coalesce(c, 'D01') into code from (
+    select coalesce(c, 'D01') into dev_code from (
       select 'D' || lpad((coalesce(max(substring(code from 2)::int), 0) + 1)::text, 2, '0') as c
         from stock.devices where code ~ '^D[0-9]+$') s;
   end if;
 
   insert into stock.devices (id, name, code, token_hash, bootstrap, registered_by)
-  values (dev_id, dev_name, code, stock.hash_token(new_token), is_bootstrap, admin_user)
+  values (dev_id, dev_name, dev_code, stock.hash_token(new_token), is_bootstrap, admin_user)
   on conflict (id) do update
     set name = excluded.name,
         token_hash = excluded.token_hash,
         revoked_at = null,
         registered_by = excluded.registered_by
-  returning stock.devices.code into code;
+  returning stock.devices.code into dev_code;
 
   insert into stock.server_events (event, device_id, details)
-  values ('device.registered', dev_id, jsonb_build_object('bootstrap', is_bootstrap, 'code', code));
+  values ('device.registered', dev_id, jsonb_build_object('bootstrap', is_bootstrap, 'code', dev_code));
 
   return jsonb_build_object(
     'device_id', dev_id,
-    'device_code', code,
+    'device_code', dev_code,
     'device_token', new_token,
     'server_empty', not users_exist
   );

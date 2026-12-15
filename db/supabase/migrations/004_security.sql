@@ -43,6 +43,13 @@ grant usage on schema stock to anon, authenticated;
 
 -- ------------------------------------------------------------ the only door
 
+-- PostgreSQL grants EXECUTE on a new function to PUBLIC, and every role is a
+-- member of PUBLIC. Revoking from `anon` therefore removes nothing: the right
+-- it is actually using is the one PUBLIC holds, so the revoke has to name
+-- PUBLIC or the function stays callable by everyone. Each function below is
+-- closed to PUBLIC first and then opened only to the roles that need it.
+revoke all on all functions in schema stock from public, anon, authenticated;
+
 -- `sync_health` and `sync_register` are reachable before a device has a token,
 -- so they are open to `anon`; both verify what they need themselves — the
 -- bootstrap token, or an administrator's password.
@@ -54,15 +61,17 @@ grant execute on function stock.sync_register(jsonb) to anon, authenticated;
 grant execute on function stock.sync_push(text, jsonb) to anon, authenticated;
 grant execute on function stock.sync_pull(text, bigint, int) to anon, authenticated;
 
--- Everything else stays shut, including the helpers the functions above call
--- internally and the restore marker, which is an operator's job through a
--- privileged connection.
-revoke all on function stock.apply_change(text, text, bigint, jsonb) from anon, authenticated;
-revoke all on function stock.auth_device(text) from anon, authenticated;
-revoke all on function stock.author_can(text, text) from anon, authenticated;
-revoke all on function stock.rows_for(jsonb) from anon, authenticated;
-revoke all on function stock.hash_token(text) from anon, authenticated;
-revoke all on function stock.mark_restored() from anon, authenticated;
+-- Everything else stays shut by the blanket revoke above, including the helpers
+-- the functions above call internally and the restore marker, which is an
+-- operator's job through a privileged connection. They are named again here so
+-- that the list is explicit, and so a function added later without thought is
+-- not quietly reachable.
+revoke all on function stock.apply_change(text, text, bigint, jsonb) from public, anon, authenticated;
+revoke all on function stock.auth_device(text) from public, anon, authenticated;
+revoke all on function stock.author_can(text, text) from public, anon, authenticated;
+revoke all on function stock.rows_for(jsonb) from public, anon, authenticated;
+revoke all on function stock.hash_token(text) from public, anon, authenticated;
+revoke all on function stock.mark_restored() from public, anon, authenticated;
 
 -- ------------------------------------------------------- the admin's window
 

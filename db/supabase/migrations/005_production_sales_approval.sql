@@ -142,7 +142,11 @@ begin
 end;
 $fn$;
 
-revoke all on function stock.author_can(text, text) from anon, authenticated;
+-- PUBLIC as well: it is the grant PostgreSQL gives a new function, and
+-- `create or replace` above keeps whatever privileges the function already
+-- had, so naming PUBLIC here costs nothing and is correct if it is ever
+-- created fresh.
+revoke all on function stock.author_can(text, text) from public, anon, authenticated;
 
 -- The new tables need the same lock-down as the rest: reachable only through
 -- the sync functions.

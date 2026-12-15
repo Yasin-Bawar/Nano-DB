@@ -176,7 +176,11 @@ begin
 end;
 $fn$;
 
-revoke all on function stock.author_can(text, text) from anon, authenticated;
+-- PUBLIC as well: it is the grant PostgreSQL gives a new function, and
+-- `create or replace` above keeps whatever privileges the function already
+-- had, so naming PUBLIC here costs nothing and is correct if it is ever
+-- created fresh.
+revoke all on function stock.author_can(text, text) from public, anon, authenticated;
 
 -- `counter` joins the roles this application accepts. `sales`, `technician`
 -- and the repair benches stay out: they belong to NANO Sales and have no
