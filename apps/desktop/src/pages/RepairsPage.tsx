@@ -313,7 +313,7 @@ function IntakeModal({
           error={fe("customer_id")}
           className="md:col-span-3"
         >
-          <CustomerPicker value={existing} onChange={setExisting} />
+          <CustomerPicker value={existing} onPick={setExisting} onClear={() => setExisting(null)} />
         </Field>
 
         {!existing && (

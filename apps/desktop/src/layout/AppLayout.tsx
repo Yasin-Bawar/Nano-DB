@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  BarChart3, BatteryCharging, Bike, CloudOff, Cloud, FileText, KeyRound, LayoutDashboard, LogOut, Receipt,
-  RefreshCw, Settings, Users, UserCog, ScrollText, AlertTriangle,
+  AlertTriangle, ArrowLeftRight, BarChart3, BatteryCharging, Bike, Boxes, Calculator, ChevronDown,
+  ClipboardList, Cloud, CloudOff, Factory, FileText, HandCoins, KeyRound, LayoutDashboard, LogOut,
+  Package, Receipt, RefreshCw, ScrollText, Settings, ShoppingBag, ShoppingCart, Tags, Truck, UserCog,
+  Users, Wrench,
 } from "lucide-react";
 import type { AppStatus } from "../App";
 import { useAuth } from "../context/AuthContext";
@@ -20,7 +22,16 @@ import { isTauri } from "../lib/api";
 
 type NavItem = { to: string; label: string; icon: React.ElementType; perm?: Permission; end?: boolean };
 
-const NAV: { title?: string; items: NavItem[] }[] = [
+type NavGroup = { title?: string; items: NavItem[] };
+
+/**
+ * One window for the whole business, so the sidebar carries both halves.
+ *
+ * Twenty-eight screens will not sit in a flat list legibly, so everything but
+ * the daily work is behind a heading that folds away. The first group has no
+ * title and never folds: those are the screens someone opens all day.
+ */
+const NAV: NavGroup[] = [
   {
     items: [
       { to: "/", label: "فاکتور جدید", icon: Receipt, perm: "sales.create", end: true },
@@ -37,16 +48,71 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: "گدام",
+    items: [
+      { to: "/stock", label: "موجودی", icon: Boxes, perm: "stock.view" },
+      { to: "/movements", label: "حرکات انبار", icon: ArrowLeftRight, perm: "stock.view" },
+      { to: "/production", label: "تولید روزانه", icon: Factory, perm: "stock.view" },
+      { to: "/transfers", label: "ارسال به فروشگاه", icon: Truck, perm: "stock.view" },
+      { to: "/counts", label: "شمارش انبار", icon: ClipboardList, perm: "stock.count" },
+    ],
+  },
+  {
+    // The motorcycles arrive from China in pieces, so parts for building and
+    // parts for selling are two catalogs over one list.
+    title: "کتلاگ پرزه",
+    items: [
+      { to: "/parts", label: "قطعات فروشگاه", icon: Package, perm: "parts.view" },
+      { to: "/assembly-parts", label: "قطعات مونتاژ", icon: Wrench, perm: "parts.view" },
+      { to: "/motorcycles", label: "موترسایکل‌ها", icon: Bike, perm: "parts.view" },
+      { to: "/catalog", label: "دسته‌بندی و برند", icon: Tags, perm: "parts.view" },
+    ],
+  },
+  {
+    title: "فروش و خرید پرزه",
+    items: [
+      { to: "/parts-sales", label: "فروش پرزه", icon: ShoppingBag, perm: "parts_sales.view" },
+      { to: "/purchases", label: "خرید و رسید", icon: ShoppingCart, perm: "purchasing.view" },
+      { to: "/suppliers", label: "تأمین‌کنندگان", icon: Truck, perm: "purchasing.view" },
+    ],
+  },
+  {
+    title: "حساب و پول",
+    items: [
+      { to: "/payments", label: "دریافت و پرداخت", icon: HandCoins, perm: "payments.view" },
+      { to: "/expenses", label: "مصارف", icon: Receipt, perm: "expenses.view" },
+      { to: "/accounting", label: "حسابداری", icon: Calculator, perm: "accounting.view" },
+    ],
+  },
+  {
+    title: "گزارش‌ها",
+    items: [
+      { to: "/reports", label: "گزارش فروش", icon: BarChart3, perm: "reports.view" },
+      { to: "/stock-reports", label: "گزارش گدام", icon: BarChart3, perm: "stock_reports.view" },
+      { to: "/stock-dashboard", label: "داشبورد گدام", icon: LayoutDashboard, perm: "stock.view" },
+    ],
+  },
+  {
     title: "مدیریت",
     items: [
-      { to: "/reports", label: "گزارش‌ها", icon: BarChart3, perm: "reports.view" },
-      { to: "/employees", label: "کارمندان", icon: UserCog, perm: "users.manage" },
+      { to: "/users", label: "کاربران و دسترسی", icon: UserCog, perm: "users.manage" },
       { to: "/audit", label: "گزارش رویدادها", icon: ScrollText, perm: "audit.view" },
       { to: "/sync", label: "همگام‌سازی", icon: RefreshCw },
       { to: "/settings", label: "تنظیمات", icon: Settings },
     ],
   },
 ];
+
+const NAV_OPEN_KEY = "nano.nav.closed";
+
+/** Headings the person has folded away, remembered between sessions. */
+function readClosed(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(NAV_OPEN_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
 
 export interface SyncStatus {
   device: { code: string; registered: boolean; server_url: string | null; name: string ; server_built_in?: boolean };
@@ -117,11 +183,83 @@ function SyncIndicator() {
   );
 }
 
+/**
+ * One heading and its screens.
+ *
+ * A folded heading opens by itself while one of its screens is the one being
+ * looked at, so arriving by a link or a redirect never leaves the person
+ * staring at a sidebar that does not show where they are. Folding is a
+ * preference, not state the page depends on: the links underneath still exist
+ * and the routes still work.
+ */
+function NavSection({
+  group,
+  can,
+  closed,
+  onToggle,
+}: {
+  group: NavGroup;
+  can: (p: Permission) => boolean;
+  closed: Set<string>;
+  onToggle: (title: string) => void;
+}) {
+  const { pathname } = useLocation();
+  const items = group.items.filter((i) => !i.perm || can(i.perm));
+  if (!items.length) return null;
+  // A group with no heading is the daily work and never folds.
+  if (!group.title) {
+    return <div className="mb-3">{items.map((item) => <NavItemLink key={item.to} item={item} />)}</div>;
+  }
+  const holdsCurrent = items.some((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
+  const open = holdsCurrent || !closed.has(group.title);
+  return (
+    <div className="mb-1">
+      <button
+        type="button"
+        onClick={() => onToggle(group.title!)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded-lg px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 transition-colors hover:text-slate-300"
+      >
+        <ChevronDown className={cx("size-3.5 transition-transform", !open && "-rotate-90 rtl:rotate-90")} />
+        {group.title}
+      </button>
+      {open && <div className="mb-2">{items.map((item) => <NavItemLink key={item.to} item={item} />)}</div>}
+    </div>
+  );
+}
+
+function NavItemLink({ item }: { item: NavItem }) {
+  return (
+    <NavLink
+      to={item.to}
+      end={item.end}
+      className={({ isActive }) =>
+        cx(
+          "mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+          isActive ? "bg-brand-600 text-white shadow" : "hover:bg-white/5 hover:text-white",
+        )
+      }
+    >
+      <item.icon className="size-4.5" />
+      {item.label}
+      {item.to === "/" && <span className="ms-auto"><Kbd>F2</Kbd></span>}
+    </NavLink>
+  );
+}
+
 export default function AppLayout({ status }: { status: AppStatus }) {
   const { user, can, logout } = useAuth();
   const navigate = useNavigate();
   const [pwOpen, setPwOpen] = useState(false);
   const [clock, setClock] = useState(new Date());
+  const [closed, setClosed] = useState<Set<string>>(readClosed);
+  const toggleGroup = (title: string) =>
+    setClosed((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(title)) next.add(title);
+      localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...next]));
+      return next;
+    });
   useEffect(() => {
     const t = setInterval(() => setClock(new Date()), 30_000);
     return () => clearInterval(t);
@@ -142,32 +280,9 @@ export default function AppLayout({ status }: { status: AppStatus }) {
           </div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          {NAV.map((group, gi) => {
-            const items = group.items.filter((i) => !i.perm || can(i.perm));
-            if (!items.length) return null;
-            return (
-              <div key={gi} className="mb-3">
-                {group.title && <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{group.title}</div>}
-                {items.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      cx(
-                        "mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
-                        isActive ? "bg-brand-600 text-white shadow" : "hover:bg-white/5 hover:text-white",
-                      )
-                    }
-                  >
-                    <item.icon className="size-4.5" />
-                    {item.label}
-                    {item.to === "/" && <span className="ms-auto"><Kbd>F2</Kbd></span>}
-                  </NavLink>
-                ))}
-              </div>
-            );
-          })}
+          {NAV.map((group, gi) => (
+            <NavSection key={group.title ?? gi} group={group} can={can} closed={closed} onToggle={toggleGroup} />
+          ))}
         </nav>
         <div className="border-t border-white/10 px-5 py-3 text-[11px] text-slate-500">
           نسخه <span className="ltr">{status.version}</span> · دستگاه <span className="ltr">{status.device.code}</span>

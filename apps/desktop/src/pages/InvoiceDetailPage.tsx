@@ -711,7 +711,7 @@ function TransferModal({
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="مالک جدید (مشتری قبلی)" error={fe("to_customer_id")}>
-          <CustomerPicker value={existing} onChange={setExisting} />
+          <CustomerPicker value={existing} onPick={setExisting} onClear={() => setExisting(null)} />
         </Field>
         <Field label="تاریخ انتقال" error={fe("transfer_date")}>
           <DateInput value={date} onChange={(v) => setDate(v ?? todayIso())} />

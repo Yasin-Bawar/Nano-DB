@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { DARI_MONTHS, jalaliMonthLength } from "../lib/jalali";
 import { enDigits, faDigits, formatNumber, isoToJalali, jalaliToIso, parseAmount, todayIso } from "../lib/format";
+import { Input, Select, cx } from "./ui";
 import { rpc } from "../lib/api";
 import { useDebounced } from "../lib/hooks";
-import { Input, Select, cx } from "./ui";
 
 /** Search box; Ctrl+F focuses the first one on the page. */
 export function SearchInput({ value, onChange, placeholder = "جستجو...", autoFocus }: { value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean }) {
@@ -91,7 +91,14 @@ export function NumberInput({ value, onChange, min, max, step, className }: { va
       min={min}
       max={max}
       step={step}
-      onFocus={() => (focused.current = true)}
+      onFocus={(e) => {
+        focused.current = true;
+        // Quantity fields start at a sensible figure, usually 1, and a caller
+        // that refuses an empty value puts it straight back. Without this a
+        // clerk typing "20" over a "1" gets 120 — so the existing figure is
+        // selected and the first keystroke replaces it.
+        e.currentTarget.select();
+      }}
       onBlur={() => {
         focused.current = false;
         setText(value === null || value === undefined ? "" : String(value));
@@ -169,76 +176,423 @@ export function DateInput({ value, onChange, allowEmpty, disabled }: { value: st
   );
 }
 
+export interface PartOption {
+  id: string;
+  code?: string | null;
+  sku?: string | null;
+  name_fa: string;
+  name_en?: string | null;
+  unit?: string | null;
+  on_hand?: number;
+  storage_location?: string | null;
+}
+
+/**
+ * Pick a part by typing a few letters of its name, or by scanning it.
+ *
+ * A USB barcode scanner types the number and presses Enter, so Enter on an
+ * exact number match selects that part straight away — the store keeper never
+ * has to reach for the mouse while holding a box.
+ */
+export function PartPicker({
+  onPick,
+  placeholder = "نام قطعه، کود پرزه یا بارکد...",
+  autoFocus,
+  itemKind,
+}: {
+  onPick: (p: PartOption) => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+  /** Narrow what may be picked. The counter sells parts, never motorcycles. */
+  itemKind?: "part" | "motorcycle";
+}) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<PartOption[]>([]);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const dq = useDebounced(q);
+
+  useEffect(() => {
+    if (!dq.trim()) {
+      setResults([]);
+      return;
+    }
+    let live = true;
+    rpc<{ rows: PartOption[] }>("parts.list", { q: dq, limit: 12, item_kind: itemKind ?? null })
+      .then((r) => {
+        if (live) {
+          setResults(r.rows);
+          setActive(0);
+          setOpen(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [dq, itemKind]);
+
+  const take = (p: PartOption) => {
+    onPick(p);
+    setQ("");
+    setResults([]);
+    setOpen(false);
+  };
+
+  const onKeyDown = async (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => Math.min(a + 1, results.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      // A scanner's Enter arrives before the debounced search has run, so ask
+      // the core for an exact match first.
+      try {
+        const { part } = await rpc<{ part: PartOption & { item_kind?: string } | null }>("parts.lookup", { q });
+        if (part && (!itemKind || part.item_kind === itemKind)) return take(part);
+      } catch {
+        /* not a number: fall through to the highlighted search result */
+      }
+      if (results[active]) take(results[active]);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <div className="relative">
+        <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+        <Input
+          autoFocus={autoFocus}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={onKeyDown}
+          onFocus={() => results.length && setOpen(true)}
+          placeholder={placeholder}
+          className="ps-9"
+        />
+      </div>
+      {open && results.length > 0 && (
+        <ul
+          className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {results.map((p, i) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                onMouseEnter={() => setActive(i)}
+                onClick={() => take(p)}
+                className={cx("flex w-full items-center gap-3 px-3 py-2 text-start text-sm", i === active && "bg-brand-50")}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{p.name_fa}</span>
+                  <span className="ltr block text-xs text-slate-400">{p.sku ?? p.code ?? ""}</span>
+                </span>
+                <span className="num text-xs text-slate-500">موجودی {faDigits(p.on_hand ?? 0)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The name of the shop worker collecting the parts.
+ *
+ * The men who come to the counter have no accounts here, so the name is typed.
+ * Offering the names used before keeps one worker from becoming three
+ * spellings, which would fragment the per-worker report.
+ */
+export function WorkerInput({
+  value,
+  onChange,
+  invalid,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  invalid?: boolean;
+  autoFocus?: boolean;
+}) {
+  const [known, setKnown] = useState<{ name: string; dispatch_count: number }[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    rpc<{ name: string; dispatch_count: number }[]>("stock.workers").then(setKnown).catch(() => {});
+  }, []);
+  const matches = known.filter((w) => w.name.includes(value.trim())).slice(0, 8);
+  return (
+    <div className="relative">
+      <Input
+        autoFocus={autoFocus}
+        invalid={invalid}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 120)}
+        placeholder="نام کارگری که جنس را می‌برد"
+      />
+      {open && matches.length > 0 && (
+        <ul
+          className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+          // Picking a name must not blur the field first: the blur closes the
+          // list, and the click would then land on a button that is going
+          // away. Suppressing the focus change keeps the choice reliable.
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {matches.map((w) => (
+            <li key={w.name}>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(w.name);
+                  setOpen(false);
+                }}
+                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-start text-sm hover:bg-brand-50"
+              >
+                <span>{w.name}</span>
+                <span className="num text-xs text-slate-400">{faDigits(w.dispatch_count)} بار</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export interface CustomerOption {
   id: string;
   full_name: string;
-  phone: string;
-  code?: string;
-  father_name?: string | null;
-  national_id?: string | null;
+  shop_name?: string | null;
+  phone?: string | null;
+  customer_kind?: string | null;
+  credit_limit?: number | null;
+  balance?: number | null;
 }
 
-/** Type-ahead customer search (name, phone, tazkira or code). */
-export function CustomerPicker({ value, onChange, autoFocus }: { value: CustomerOption | null; onChange: (c: CustomerOption | null) => void; autoFocus?: boolean }) {
+/**
+ * Pick the buyer for a sale or a payment.
+ *
+ * Unlike the worker on a dispatch note, a customer is a record: money is owed
+ * against it. So this picks an existing row and never invents one — typing a
+ * name that is not on the list is not a customer, and a debt filed against a
+ * typed string cannot be collected.
+ */
+export function CustomerPicker({
+  value,
+  onPick,
+  onClear,
+  placeholder = "نام مشتری، نام دکان یا شماره تماس...",
+  autoFocus,
+  invalid,
+  /** Only customers who owe something — for the receipt form. */
+  owingOnly,
+}: {
+  value: CustomerOption | null;
+  onPick: (c: CustomerOption) => void;
+  onClear: () => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+  invalid?: boolean;
+  owingOnly?: boolean;
+}) {
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
   const [results, setResults] = useState<CustomerOption[]>([]);
-  const [hi, setHi] = useState(0);
-  const dq = useDebounced(q, 200);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const dq = useDebounced(q);
+
   useEffect(() => {
-    if (!open) return;
-    rpc<{ rows: CustomerOption[] }>("customers.list", { q: dq, limit: 12 }).then((r) => {
-      setResults(r.rows);
-      setHi(0);
-    }).catch(() => setResults([]));
-  }, [dq, open]);
+    if (!dq.trim()) {
+      setResults([]);
+      return;
+    }
+    let live = true;
+    const call = owingOnly
+      ? rpc<CustomerOption[]>("accounts.owing", { q: dq }).then((rows) => rows)
+      : rpc<{ rows: CustomerOption[] }>("customers.list", { q: dq, limit: 12 }).then((r) => r.rows);
+    call
+      .then((rows) => {
+        if (live) {
+          setResults(rows);
+          setActive(0);
+          setOpen(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [dq, owingOnly]);
+
+  const take = (c: CustomerOption) => {
+    onPick(c);
+    setQ("");
+    setResults([]);
+    setOpen(false);
+  };
+
   if (value) {
     return (
-      <div className="flex h-10 items-center justify-between rounded-lg border border-brand-300 bg-brand-50 px-3 text-sm">
-        <span className="flex items-center gap-3">
-          <span className="font-semibold">{value.full_name}</span>
-          <span className="text-slate-500 ltr">{value.phone}</span>
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+        <span className="min-w-0">
+          <span className="block font-medium">{value.full_name}</span>
+          <span className="block text-xs text-slate-400">
+            {value.shop_name ? `${value.shop_name} — ` : ""}
+            <span className="ltr">{value.phone ?? ""}</span>
+          </span>
         </span>
-        <button type="button" onClick={() => onChange(null)} className="text-slate-400 hover:text-red-500" aria-label="تغییر مشتری">
+        <button
+          type="button"
+          onClick={onClear}
+          className="rounded p-1 text-slate-400 hover:bg-white hover:text-red-600"
+          aria-label="حذف مشتری"
+        >
           <X className="size-4" />
         </button>
       </div>
     );
   }
+
+  return (
+    <div className="relative">
+      <div className="relative">
+        <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+        <Input
+          autoFocus={autoFocus}
+          invalid={invalid}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActive((a) => Math.min(a + 1, results.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((a) => Math.max(a - 1, 0));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              if (results[active]) take(results[active]);
+            } else if (e.key === "Escape") {
+              setOpen(false);
+            }
+          }}
+          onFocus={() => results.length && setOpen(true)}
+          placeholder={placeholder}
+          className="ps-9"
+        />
+      </div>
+      {open && results.length > 0 && (
+        <ul
+          className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {results.map((c, i) => (
+            <li key={c.id}>
+              <button
+                type="button"
+                onMouseEnter={() => setActive(i)}
+                onClick={() => take(c)}
+                className={cx("flex w-full items-center gap-3 px-3 py-2 text-start text-sm", i === active && "bg-brand-50")}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{c.full_name}</span>
+                  <span className="block text-xs text-slate-400">
+                    {c.shop_name ? `${c.shop_name} — ` : ""}
+                    <span className="ltr">{c.phone ?? ""}</span>
+                  </span>
+                </span>
+                {!!c.balance && (
+                  <span className="num text-xs text-amber-700">بدهی {faDigits(c.balance)}</span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The motorcycle models a part fits.
+ *
+ * Free text, because the shop thinks in model names and not in a model table —
+ * but offered from the spellings already used, so «City 2000» does not become
+ * three different models that no search finds together.
+ */
+export function ModelInput({
+  value,
+  onChange,
+  placeholder = "مدل‌های سازگار، با کامه جدا کنید",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  const [known, setKnown] = useState<{ name: string; parts: number }[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    rpc<{ name: string; parts: number }[]>("parts.models", {})
+      .then(setKnown)
+      .catch(() => {});
+  }, []);
+
+  // Suggest against the last comma-separated piece, which is what the person is
+  // typing; the ones before it are already chosen.
+  const parts = value.split("،").join(",").split(",");
+  const tail = (parts[parts.length - 1] ?? "").trim();
+  const matches = useMemo(
+    () =>
+      known
+        .filter((m) => tail.length > 0 && m.name.toLowerCase().includes(tail.toLowerCase()) && m.name !== tail)
+        .slice(0, 8),
+    [known, tail],
+  );
+
+  const append = (name: string) => {
+    const head = parts.slice(0, -1).map((s) => s.trim()).filter(Boolean);
+    onChange([...head, name].join("، "));
+    setOpen(false);
+  };
+
   return (
     <div className="relative">
       <Input
-        autoFocus={autoFocus}
-        value={q}
-        placeholder="جستجوی مشتری قبلی: نام، شماره تماس یا شماره تذکره..."
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        value={value}
         onChange={(e) => {
-          setQ(e.target.value);
+          onChange(e.target.value);
           setOpen(true);
         }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(results.length - 1, h + 1)); }
-          if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
-          if (e.key === "Enter" && results[hi]) { e.preventDefault(); onChange(results[hi]); setQ(""); }
-        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 120)}
+        placeholder={placeholder}
       />
-      {open && results.length > 0 && (
-        <ul className="absolute z-30 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-          {results.map((c, i) => (
-            <li
-              key={c.id}
-              onMouseDown={() => { onChange(c); setQ(""); }}
-              className={cx("flex cursor-pointer justify-between px-3 py-2 text-sm", i === hi ? "bg-brand-50" : "hover:bg-slate-50")}
-            >
-              <span className="font-medium">
-                {c.full_name}
-                {c.father_name && <span className="ms-2 text-xs text-slate-400">ولد {c.father_name}</span>}
-              </span>
-              <span className="text-slate-500">
-                <span className="ltr">{c.phone}</span>
-                {c.national_id && <span className="ms-2 text-xs ltr">{c.national_id}</span>}
-              </span>
+      {open && matches.length > 0 && (
+        <ul
+          className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {matches.map((m) => (
+            <li key={m.name}>
+              <button
+                type="button"
+                onClick={() => append(m.name)}
+                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-start text-sm hover:bg-brand-50"
+              >
+                <span>{m.name}</span>
+                <span className="num text-xs text-slate-400">{faDigits(m.parts)} قطعه</span>
+              </button>
             </li>
           ))}
         </ul>

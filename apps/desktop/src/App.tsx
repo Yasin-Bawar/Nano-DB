@@ -22,6 +22,29 @@ import EmployeesPage from "./pages/EmployeesPage";
 import SyncPage from "./pages/SyncPage";
 import SettingsPage from "./pages/SettingsPage";
 import AuditPage from "./pages/AuditPage";
+// The warehouse half. `StockReportsPage` and `StockDashboardPage` are the
+// parts application's reports and dashboard: they keep their own routes rather
+// than being folded into the sales ones, because they answer different
+// questions and both are wanted.
+import PartsPage from "./pages/PartsPage";
+import PartDetailPage from "./pages/PartDetailPage";
+import CatalogPage from "./pages/CatalogPage";
+import StockPage from "./pages/StockPage";
+import MovementsPage from "./pages/MovementsPage";
+import StockDocPage from "./pages/StockDocPage";
+import SuppliersPage from "./pages/SuppliersPage";
+import SupplierDetailPage from "./pages/SupplierDetailPage";
+import PurchasesPage from "./pages/PurchasesPage";
+import PurchaseDetailPage from "./pages/PurchaseDetailPage";
+import CountsPage, { CountSheetPage } from "./pages/CountsPage";
+import ProductionPage from "./pages/ProductionPage";
+import TransfersPage, { TransferDetailPage } from "./pages/TransfersPage";
+import PartsSalesPage, { SaleDetailPage } from "./pages/PartsSalesPage";
+import PaymentsPage from "./pages/PaymentsPage";
+import ExpensesPage from "./pages/ExpensesPage";
+import AccountingPage from "./pages/AccountingPage";
+import StockReportsPage from "./pages/StockReportsPage";
+import StockDashboardPage from "./pages/StockDashboardPage";
 import { RequirePermission } from "./layout/RequirePermission";
 
 export interface AppStatus {
@@ -83,10 +106,67 @@ function Shell() {
         <Route path="customers/:id" element={<RequirePermission p="customers.view"><CustomerDetailPage /></RequirePermission>} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="reports" element={<RequirePermission p="reports.view"><ReportsPage /></RequirePermission>} />
-        <Route path="employees" element={<RequirePermission p="users.manage"><EmployeesPage /></RequirePermission>} />
+        <Route path="users" element={<RequirePermission p="users.manage"><EmployeesPage /></RequirePermission>} />
+        <Route path="employees" element={<Navigate to="/users" replace />} />
         <Route path="sync" element={<SyncPage />} />
         <Route path="settings" element={<SettingsPage onStatusChange={load} />} />
         <Route path="audit" element={<RequirePermission p="audit.view"><AuditPage /></RequirePermission>} />
+
+        {/* The warehouse. Two views of one catalog: what the workers build
+            with, and what the shop sells or repairs with. A part marked
+            «both» shows on either. */}
+        <Route
+          path="parts"
+          element={
+            <RequirePermission p="parts.view">
+              <PartsPage purpose="shop" title="قطعات فروشگاه" blurb="پرزه‌هایی که به مشتری فروخته یا در ترمیم استفاده می‌شود" />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="assembly-parts"
+          element={
+            <RequirePermission p="parts.view">
+              <PartsPage purpose="assembly" title="قطعات مونتاژ" blurb="پرزه‌هایی که برای ساختن موترسایکل مصرف می‌شود" />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="motorcycles"
+          element={
+            <RequirePermission p="parts.view">
+              <PartsPage itemKind="motorcycle" title="موترسایکل‌ها" blurb="مدل‌هایی که در گدام مونتاژ ساخته می‌شود" />
+            </RequirePermission>
+          }
+        />
+        <Route path="parts/:id" element={<RequirePermission p="parts.view"><PartDetailPage /></RequirePermission>} />
+        <Route path="catalog" element={<RequirePermission p="parts.view"><CatalogPage /></RequirePermission>} />
+        <Route path="stock" element={<RequirePermission p="stock.view"><StockPage /></RequirePermission>} />
+        <Route path="movements" element={<RequirePermission p="stock.view"><MovementsPage /></RequirePermission>} />
+        <Route path="movements/:id" element={<RequirePermission p="stock.view"><StockDocPage /></RequirePermission>} />
+        <Route path="production" element={<RequirePermission p="stock.view"><ProductionPage /></RequirePermission>} />
+        <Route path="transfers" element={<RequirePermission p="stock.view"><TransfersPage /></RequirePermission>} />
+        <Route path="transfers/:id" element={<RequirePermission p="stock.view"><TransferDetailPage /></RequirePermission>} />
+        <Route path="counts" element={<RequirePermission p="stock.count"><CountsPage /></RequirePermission>} />
+        <Route path="counts/:id" element={<RequirePermission p="stock.count"><CountSheetPage /></RequirePermission>} />
+
+        {/* Counter sales of parts. `/invoices` is a motorcycle factor; this is
+            the parts counter, and the two are different documents. */}
+        <Route path="parts-sales" element={<RequirePermission p="parts_sales.view"><PartsSalesPage /></RequirePermission>} />
+        <Route path="parts-sales/:id" element={<RequirePermission p="parts_sales.view"><SaleDetailPage /></RequirePermission>} />
+
+        <Route path="suppliers" element={<RequirePermission p="purchasing.view"><SuppliersPage /></RequirePermission>} />
+        <Route path="suppliers/:id" element={<RequirePermission p="purchasing.view"><SupplierDetailPage /></RequirePermission>} />
+        <Route path="purchases" element={<RequirePermission p="purchasing.view"><PurchasesPage /></RequirePermission>} />
+        <Route path="purchases/:id" element={<RequirePermission p="purchasing.view"><PurchaseDetailPage /></RequirePermission>} />
+
+        <Route path="payments" element={<RequirePermission p="payments.view"><PaymentsPage /></RequirePermission>} />
+        <Route path="expenses" element={<RequirePermission p="expenses.view"><ExpensesPage /></RequirePermission>} />
+        <Route path="accounting" element={<RequirePermission p="accounting.view"><AccountingPage /></RequirePermission>} />
+
+        <Route path="stock-reports" element={<RequirePermission p="stock_reports.view"><StockReportsPage /></RequirePermission>} />
+        <Route path="stock-dashboard" element={<RequirePermission p="stock.view"><StockDashboardPage /></RequirePermission>} />
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

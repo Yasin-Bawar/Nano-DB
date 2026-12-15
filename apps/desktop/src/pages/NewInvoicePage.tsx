@@ -248,7 +248,7 @@ export default function NewInvoicePage() {
           error={fe("customer_id")}
           className="mb-4 max-w-xl"
         >
-          <CustomerPicker value={existing} onChange={useExisting} />
+          <CustomerPicker value={existing} onPick={useExisting} onClear={() => useExisting(null)} />
         </Field>
 
         {existing ? (
