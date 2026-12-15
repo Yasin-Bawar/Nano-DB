@@ -297,7 +297,7 @@ async fn a_revoked_device_cannot_sync() {
     let token = register(&c, dev, "Store-1").await["device_token"].as_str().unwrap().to_string();
     pull(&c, &token, 0).await;
 
-    c.execute("update stock.devices set revoked_at = now() where id = $1::uuid", &[&dev]).await.unwrap();
+    c.execute("update stock.devices set revoked_at = now() where id::text = $1", &[&dev]).await.unwrap();
     let err = c
         .query_one("select stock.sync_pull($1, 0, 10)", &[&token])
         .await
@@ -370,14 +370,14 @@ async fn a_dispatch_applies_as_one_group_and_pulls_back() {
     // The balance is the sum of the ledger, and the two legs cancel out, so
     // the business still owns all twenty.
     let total: i64 = c
-        .query_one("select coalesce(sum(qty_delta), 0)::bigint from stock.stock_movements where part_id = $1::uuid", &[&PART])
+        .query_one("select coalesce(sum(qty_delta), 0)::bigint from stock.stock_movements where part_id::text = $1", &[&PART])
         .await
         .unwrap()
         .get(0);
     assert_eq!(total, 0);
     let in_shop: i64 = c
         .query_one(
-            "select coalesce(sum(qty_delta), 0)::bigint from stock.stock_movements where part_id = $1::uuid and location_id = $2::uuid",
+            "select coalesce(sum(qty_delta), 0)::bigint from stock.stock_movements where part_id::text = $1 and location_id::text = $2",
             &[&PART, &SHOP],
         )
         .await
@@ -430,7 +430,7 @@ async fn a_stale_version_is_a_conflict_and_nothing_is_overwritten() {
     assert_eq!(rows[0]["row"]["name_fa"], json!("نام اول"));
 
     let stored: String = c
-        .query_one("select name_fa from stock.parts where id = $1::uuid", &[&PART])
+        .query_one("select name_fa from stock.parts where id::text = $1", &[&PART])
         .await
         .unwrap()
         .get(0);
@@ -645,7 +645,7 @@ async fn the_ledger_is_append_only_in_the_database() {
     .await;
 
     let err = c
-        .execute("update stock.stock_movements set qty_delta = 1 where id = $1::uuid", &[&mv])
+        .execute("update stock.stock_movements set qty_delta = 1 where id::text = $1", &[&mv])
         .await
         .err()
         .expect("the ledger must refuse an update to a quantity");

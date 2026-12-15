@@ -229,11 +229,22 @@ begin
 
   -- Only the columns this table really has; anything else a client invents is
   -- dropped rather than causing an error.
+  --
+  -- `version` and `server_seq` are left out even when the row carries them,
+  -- and a device's row always carries `version`. Both statements below name
+  -- those two themselves, from values this function decides, so taking the
+  -- client's copy as well made the column appear twice:
+  --
+  --   column "version" specified more than once
+  --
+  -- Dropping them here is also the correct rule, not only the fix: a device
+  -- may say which version it is editing, through `base_version`, but never
+  -- what the new one is.
   select string_agg(quote_ident(column_name), ', '), jsonb_object_agg(column_name, row_json->column_name)
     into cols, payload
     from information_schema.columns
    where table_schema = 'stock' and table_name = entity
-     and column_name <> 'server_seq'
+     and column_name not in ('server_seq', 'version')
      and row_json ? column_name;
 
   execute format('select version, to_jsonb(t) from stock.%I t where t.id::text = $1 for update', entity)
