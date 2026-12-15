@@ -225,6 +225,19 @@ impl Permission {
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Admin,
+    /// The man who owns the shop.
+    ///
+    /// He reads: what was sold, what is owed, what is in the store house and
+    /// what it is worth. He does not run the day's work -- he does not record
+    /// production, count the shelves, or keep the parts catalogue -- so those
+    /// screens are not on his sidebar, and the figures he does read are not
+    /// buried under them.
+    ///
+    /// Not a lesser administrator: he deliberately cannot manage users or read
+    /// the event log, because that is the account that fixes the application
+    /// rather than the account that runs the business. Each of these is a
+    /// starting point the administrator can change per person.
+    Owner,
     Sales,
     Technician,
     /// The person who keeps the store house in NANO Parts Manager. Runs the
@@ -244,6 +257,7 @@ impl Role {
     pub fn parse(s: &str) -> Option<Role> {
         match s {
             "admin" => Some(Role::Admin),
+            "owner" => Some(Role::Owner),
             "sales" => Some(Role::Sales),
             "technician" => Some(Role::Technician),
             "warehouse" => Some(Role::Warehouse),
@@ -257,6 +271,7 @@ impl Role {
     pub fn as_str(&self) -> &'static str {
         match self {
             Role::Admin => "admin",
+            Role::Owner => "owner",
             Role::Sales => "sales",
             Role::Technician => "technician",
             Role::Warehouse => "warehouse",
@@ -269,11 +284,12 @@ impl Role {
     /// The roles an application serving `app` offers. `Admin` exists in both.
     pub fn for_domain(app: crate::Domain) -> &'static [Role] {
         match app {
-            crate::Domain::Stock => &[Role::Admin, Role::Warehouse, Role::Counter],
+            crate::Domain::Stock => &[Role::Admin, Role::Owner, Role::Warehouse, Role::Counter],
             // A build serving everything offers every role, because every job
             // in the shop can be done from it. `Admin` is listed once.
             crate::Domain::All => &[
                 Role::Admin,
+                Role::Owner,
                 Role::Sales,
                 Role::Technician,
                 Role::BatteryTech,
@@ -281,7 +297,7 @@ impl Role {
                 Role::Warehouse,
                 Role::Counter,
             ],
-            _ => &[Role::Admin, Role::Sales, Role::Technician, Role::BatteryTech, Role::MotorcycleTech],
+            _ => &[Role::Admin, Role::Owner, Role::Sales, Role::Technician, Role::BatteryTech, Role::MotorcycleTech],
         }
     }
 
@@ -289,6 +305,33 @@ impl Role {
         use Permission::*;
         match self {
             Role::Admin => Permission::ALL.to_vec(),
+            // Reading, and the decisions only he makes.
+            //
+            // `StockView` without `StockMove` is the point of the role: he
+            // sees how many are on the shelf and what they are worth, and the
+            // ledger stays the store keeper's to write. Likewise he may void
+            // an invoice and set the shop's terms, which nobody below him may,
+            // and he may not keep the catalogue or record the day's output.
+            Role::Owner => vec![
+                CustomersView,
+                SalesView,
+                SalesCreate,
+                SalesVoid,
+                ServiceView,
+                RepairsView,
+                ReportsView,
+                PartsView,
+                StockView,
+                StockReportsView,
+                PartsSalesView,
+                PurchasingView,
+                ExpensesView,
+                ExpensesEdit,
+                PaymentsView,
+                AccountingView,
+                SettingsManage,
+                BackupManage,
+            ],
             Role::Sales => vec![
                 CustomersView,
                 CustomersEdit,

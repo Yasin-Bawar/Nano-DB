@@ -38,6 +38,7 @@ export const ATTACHMENT_KINDS: Record<string, string> = {
 
 export const ROLES: Record<string, string> = {
   admin: "مدیر",
+  owner: "مالک",
   sales: "فروشنده",
   technician: "تخنیکار",
   battery_tech: "تخنیکار باتری",

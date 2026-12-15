@@ -25,24 +25,37 @@ use crate::writer::Writer;
 ///
 /// More can be added later without a schema change — the ledger already
 /// records a location per movement.
-pub const DEFAULT_LOCATIONS: &[(&str, &str, &str)] = &[
-    ("WH", "انبار مرکزی", "warehouse"),
-    ("ASM", "گدام مونتاژ", "assembly"),
-    ("SHOP", "فروشگاه", "shop"),
+/// The id is fixed rather than generated. Two computers that each find the
+/// list missing and write it would otherwise produce two warehouses with
+/// different ids, and synchronization would carry both -- after which
+/// "how many brake pads are in the store house" has two answers. With a
+/// constant id the two writes are the same row and merge into one.
+pub const DEFAULT_LOCATIONS: &[(&str, &str, &str, &str)] = &[
+    ("f0ca7100-0000-4000-8000-00000000c0de", "WH", "انبار مرکزی", "warehouse"),
+    ("f0ca7100-0000-4000-8000-00000000a5b0", "ASM", "گدام مونتاژ", "assembly"),
+    ("f0ca7100-0000-4000-8000-0000000051f0", "SHOP", "فروشگاه", "shop"),
 ];
 
-/// Create the warehouse and the shop. Called once, during set-up.
+/// Create the warehouse, the assembly store and the shop.
+///
+/// Written during set-up, and again on open if they have gone missing -- see
+/// `repair_locations`. A kind that is already present is left exactly as it
+/// is, name and all, because the shop may well have renamed it.
 pub fn write_default_locations(w: &Writer<'_, '_>) -> ApiResult<()> {
-    for (code, name, kind) in DEFAULT_LOCATIONS {
+    for (id, code, name, kind) in DEFAULT_LOCATIONS {
+        // By kind, not by code: `default_location` looks a place up by what it
+        // is for, so a shop that renamed its store house and gave it another
+        // code still has a warehouse and must not be given a second one.
         let taken = db::scalar_i64(
             w.tx,
-            "SELECT count(*) FROM locations WHERE lower(code) = lower(?1) AND deleted = 0",
-            &[code.to_string().into()],
+            "SELECT count(*) FROM locations WHERE (kind = ?1 OR lower(code) = lower(?2)) AND deleted = 0",
+            &[kind.to_string().into(), code.to_string().into()],
         )?;
         if taken > 0 {
             continue;
         }
         let mut m = serde_json::Map::new();
+        m.insert("id".into(), json!(id));
         m.insert("code".into(), json!(code));
         m.insert("name".into(), json!(name));
         m.insert("kind".into(), json!(kind));
@@ -50,6 +63,40 @@ pub fn write_default_locations(w: &Writer<'_, '_>) -> ApiResult<()> {
         w.create("locations", m)?;
     }
     Ok(())
+}
+
+/// Put back any of the three places that is missing from a database that is
+/// already in use.
+///
+/// Set-up writes them, but only a set-up that ran on a build serving the
+/// warehouse. A shop that installed NANO while it sold motorcycles only, and
+/// has since been updated to the one application, has a database with every
+/// warehouse table and nothing in `locations` -- and every stock movement is
+/// then refused with "the storage location is not defined", which names a
+/// thing the shop never had the chance to define.
+///
+/// Returns the number of places written, which is zero on nearly every open.
+pub fn repair_locations(conn: &Connection, device_id: &str) -> ApiResult<usize> {
+    let missing: i64 = db::scalar_i64(
+        conn,
+        "SELECT count(*) FROM (SELECT 1 FROM locations WHERE deleted = 0 GROUP BY kind)",
+        &[],
+    )?;
+    if missing as usize >= DEFAULT_LOCATIONS.len() {
+        return Ok(0);
+    }
+    let before = missing;
+    let ctx = Ctx::system(device_id);
+    let tx = conn.unchecked_transaction()?;
+    let w = Writer::new(&tx, &ctx);
+    write_default_locations(&w)?;
+    tx.commit()?;
+    let after = db::scalar_i64(
+        conn,
+        "SELECT count(*) FROM (SELECT 1 FROM locations WHERE deleted = 0 GROUP BY kind)",
+        &[],
+    )?;
+    Ok((after - before).max(0) as usize)
 }
 
 /// The id of the one warehouse, and of the one shop.

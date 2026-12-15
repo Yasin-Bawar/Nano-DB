@@ -142,6 +142,23 @@ impl Api {
             status: Mutex::new(SyncStatus::default()),
         };
         api.reload_session_timeout()?;
+        // A shop that set NANO up before this build served the warehouse has
+        // no storage locations, and every stock movement is refused until it
+        // does. Set-up cannot fix that -- it already ran, years of invoices
+        // ago -- so the places are put back here, on a database that has a
+        // store. A database with no users yet is left alone: set-up writes
+        // them, and a computer joining an existing shop receives them.
+        let set_up = { system::users_exist(&api.conn.lock().unwrap())? };
+        if api.domain.has(Domain::Stock) && set_up {
+            let conn = api.conn.lock().unwrap();
+            match catalog::repair_locations(&conn, &api.device_id) {
+                Ok(0) => {}
+                Ok(n) => log::info!("restored {n} missing storage location(s)"),
+                // Worth reporting, never worth refusing to start: the shop can
+                // still write invoices, and the places can be added by hand.
+                Err(e) => log::warn!("could not restore the storage locations: {e}"),
+            }
+        }
         Ok(api)
     }
 
