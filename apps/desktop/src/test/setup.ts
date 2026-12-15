@@ -22,5 +22,9 @@ Object.defineProperty(navigator, "mediaDevices", {
 
 // Unmount rendered trees between tests (Vitest globals are not enabled).
 import { afterEach } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 afterEach(() => cleanup());
+
+// How long `findBy*` waits for an element. See the note beside `testTimeout`
+// in `vite.config.ts`, which must stay well above this.
+configure({ asyncUtilTimeout: 5000 });

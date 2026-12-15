@@ -26,5 +26,16 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     css: false,
+    // A screen that debounces a search and then fetches has two waits before
+    // anything renders. One second -- the default a `findBy*` allows -- is
+    // generous here and not always enough on a two-core build runner sharing
+    // itself between nine test files, where the failure names whichever
+    // element lost the race and reads like a broken component.
+    //
+    // `setup.ts` raises the wait for a single element to five seconds, so the
+    // limit for a whole test has to sit well above it: at five seconds each a
+    // slow element would be reported as a timed-out test instead, which says
+    // even less about what went wrong.
+    testTimeout: 20000,
   },
 });

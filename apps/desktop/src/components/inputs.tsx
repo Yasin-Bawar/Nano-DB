@@ -310,6 +310,46 @@ export function PartPicker({
  * Offering the names used before keeps one worker from becoming three
  * spellings, which would fragment the per-worker report.
  */
+/**
+ * Open/closed state for a suggestion list under a text field.
+ *
+ * The list closes a moment after the field loses focus rather than at once,
+ * so that a click on a suggestion lands before the list goes away. That delay
+ * has to be cancelled if the field is focused again inside it: otherwise a
+ * stale timer closes a list the person has just reopened. In the shop that
+ * reads as a list that will not stay open when you click back into the field;
+ * in the test suite it read as a suggestion that was sometimes simply not
+ * there, which is how it was found.
+ */
+function useSuggestions() {
+  const [open, setOpen] = useState(false);
+  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = () => {
+    if (closing.current !== null) {
+      clearTimeout(closing.current);
+      closing.current = null;
+    }
+  };
+  // A field unmounted while closing -- a modal shut with the list open --
+  // must not leave a timer to set state on a component that has gone.
+  useEffect(() => cancel, []);
+  return {
+    open,
+    show: () => {
+      cancel();
+      setOpen(true);
+    },
+    hide: () => {
+      cancel();
+      setOpen(false);
+    },
+    hideSoon: () => {
+      cancel();
+      closing.current = setTimeout(() => setOpen(false), 120);
+    },
+  };
+}
+
 export function WorkerInput({
   value,
   onChange,
@@ -322,7 +362,7 @@ export function WorkerInput({
   autoFocus?: boolean;
 }) {
   const [known, setKnown] = useState<{ name: string; dispatch_count: number }[]>([]);
-  const [open, setOpen] = useState(false);
+  const { open, show, hide, hideSoon } = useSuggestions();
   useEffect(() => {
     rpc<{ name: string; dispatch_count: number }[]>("stock.workers").then(setKnown).catch(() => {});
   }, []);
@@ -335,10 +375,10 @@ export function WorkerInput({
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
-          setOpen(true);
+          show();
         }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 120)}
+        onFocus={show}
+        onBlur={hideSoon}
         placeholder="نام کارگری که جنس را می‌برد"
       />
       {open && matches.length > 0 && (
@@ -355,7 +395,7 @@ export function WorkerInput({
                 type="button"
                 onClick={() => {
                   onChange(w.name);
-                  setOpen(false);
+                  hide();
                 }}
                 className="flex w-full items-center justify-between gap-3 px-3 py-2 text-start text-sm hover:bg-brand-50"
               >
@@ -541,7 +581,7 @@ export function ModelInput({
   placeholder?: string;
 }) {
   const [known, setKnown] = useState<{ name: string; parts: number }[]>([]);
-  const [open, setOpen] = useState(false);
+  const { open, show, hide, hideSoon } = useSuggestions();
   useEffect(() => {
     rpc<{ name: string; parts: number }[]>("parts.models", {})
       .then(setKnown)
@@ -563,7 +603,7 @@ export function ModelInput({
   const append = (name: string) => {
     const head = parts.slice(0, -1).map((s) => s.trim()).filter(Boolean);
     onChange([...head, name].join("، "));
-    setOpen(false);
+    hide();
   };
 
   return (
@@ -572,10 +612,10 @@ export function ModelInput({
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
-          setOpen(true);
+          show();
         }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 120)}
+        onFocus={show}
+        onBlur={hideSoon}
         placeholder={placeholder}
       />
       {open && matches.length > 0 && (

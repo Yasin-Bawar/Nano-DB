@@ -64,16 +64,20 @@ describe("sending parts to the shop", () => {
     // The field offers names used before — covered in `worker-input.test.tsx`;
     // here the point is what the finished request sends.
     const nameBox = await screen.findByPlaceholderText(/نام کارگری که جنس را می‌برد/);
-    // The names come from `stock.workers`, fetched once when the field
-    // mounts. Typing before that call resolves leaves nothing to match, and
-    // the suggestion then appears only when it lands -- so wait for the list
-    // rather than for a race: focusing offers every known name, and seeing one
-    // proves the fetch is in.
+    // The names come from `stock.workers`, fetched once when the field mounts,
+    // so wait for the list rather than racing it: focusing offers every known
+    // name, and seeing one proves the fetch has landed.
+    //
+    // Then pick the name instead of typing it. That is what a clerk does --
+    // picking is the whole point of the field, so one worker does not become
+    // three spellings -- and it is the only part of this interaction that can
+    // fail in a way this test is here to catch. Typing it and looking the
+    // suggestion up again proved nothing the filtering test does not already
+    // prove deterministically, and it was the line that failed on a loaded
+    // runner twice.
     await userEvent.click(nameBox);
-    await screen.findByRole("button", { name: /احمد/ });
-
-    await userEvent.type(nameBox, "احمد");
-    expect(await screen.findByRole("button", { name: /احمد/ })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /احمد/ }));
+    expect(nameBox).toHaveValue("احمد");
 
     await userEvent.type(screen.getByPlaceholderText(/پرزه یا موترسایکل/), "لنت");
     await userEvent.click(await screen.findByRole("button", { name: /لنت ترمز/ }));
