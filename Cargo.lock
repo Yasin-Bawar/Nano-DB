@@ -2594,24 +2594,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nano-parts"
-version = "1.0.2"
-dependencies = [
- "chrono",
- "log",
- "nano-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-log",
- "tauri-plugin-process",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
-]
-
-[[package]]
 name = "nano-server"
 version = "1.0.2"
 dependencies = [

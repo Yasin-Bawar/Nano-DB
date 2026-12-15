@@ -7,7 +7,6 @@ apps/desktop/            NANO Sales — Tauri app (invoicing)
   src/                   React UI (pages, components, print layouts, lib)
   src-tauri/             Tauri shell: `rpc` command, background sync/backup thread,
                          capabilities, installer configuration
-apps/parts/              NANO Parts Manager — Tauri app (the store house)
                          Same shape, own identifier, own database, own installer
 crates/nano-shared/      Entity registry (columns, kinds, domains, permissions),
                          validation, roles/permissions, sync protocol types
@@ -30,18 +29,23 @@ docs/decisions/          Architectural decision records (English)
   `nano_core::Api::call` resolves the session, checks permissions and dispatches.
   The Tauri capability file allows only `rpc`, `recovery_start_fresh`, file
   dialogs, the updater and restart.
-- **Two applications, one registry.** The repository builds two desktop
-  applications on the same core: **NANO Sales** (`apps/desktop`, invoicing) and
-  **NANO Parts Manager** (`apps/parts`, the warehouse). Each has its own
-  encrypted local database, its own installer and its own backend; neither can
-  read the other's local data.
+- **One application, one registry.** The repository builds one desktop
+  application, `apps/desktop`, covering the shop and the store house.
 
-  Every `EntityDef` carries a `Domain` — `Shared`, `Sales` or `Stock`. An
-  application materializes and synchronizes `entities_for(domain)`: the shared
-  entities plus its own. `Api::open(.., domain)` fixes it for the whole core, so
-  the warehouse never grows invoice tables and NANO Sales never grows the stock
-  ledger. `Permission::domain()` scopes the same way, which is why
-  `permissions.catalog` offers different lists in the two applications.
+  Every `EntityDef` still carries a `Domain` — `Shared`, `Sales` or `Stock` —
+  which records where a table belongs. What changed is the value an
+  application is opened with: `Api::open(.., Domain::All)` makes `belongs_to`
+  stop filtering, so the build materializes and synchronizes every entity.
+  `Permission::domain()` scopes the same way, so `permissions.catalog` offers
+  all 34.
+
+  `Domain` is worth keeping even with one application. It is what made the
+  merge a change of one value rather than a rewrite, and it is still how the
+  registry says which half a table belongs to. But it is no longer a
+  boundary: code that asks "is this the sales application?" is now wrong, and
+  should ask `app.has(Domain::Sales)` — whether this build has that half.
+  Three places asked the old question and had to be fixed, and one of them
+  would have let a customer who owed money on a counter sale be deleted.
 
   `crates/nano-server` is NANO Sales' backend only. `routes::SERVES` names that,
   and every registry walk there is filtered by it — including the
@@ -188,7 +192,7 @@ when `NANO_ALLOW_INSECURE_HTTP=1` is set (testing only).
 | Warehouse: catalog, ledger, purchasing, counting, reports, offline sync | `cargo test -p nano-core --test catalog --test ledger --test purchasing --test stock --test stock_sync` |
 | Sales server unit + end-to-end (two desktop cores, real PostgreSQL) | `NANO_TEST_DATABASE_URL=… cargo test -p nano-server` |
 | Warehouse sync functions against real PostgreSQL | `NANO_SUPABASE_TEST_URL=… cargo test -p nano-core --test supabase_e2e` |
-| Frontends | `cd apps/desktop && npm test` · `cd apps/parts && npm test` |
+| Frontend | `cd apps/desktop && npm test` |
 
 Both end-to-end suites are skipped when their variable is unset, so a plain
 `cargo test` needs no database. CI runs everything

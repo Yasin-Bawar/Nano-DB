@@ -5,7 +5,6 @@ members = [
   "crates/nano-core",
   "crates/nano-server",
   "apps/desktop/src-tauri",
-  "apps/parts/src-tauri",
 ]
 
 [workspace.package]

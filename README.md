@@ -21,9 +21,9 @@ a motorcycle is resold from one person to the next.
 The interface is Dari (Persian), right-to-left, with the Solar Hijri calendar.
 Money is recorded in Afghani and dollars with the day's exchange rate.
 
-## NANO Parts Manager — `apps/parts`
+## The store house
 
-The store house. One person enters what is on the shelves, records what
+The same application, a different part of the day. One person enters what is on the shelves, records what
 arrives from a supplier, and records what a shop worker carries away — who
 took it, what, and when — so the owner can read it back later.
 
@@ -63,23 +63,28 @@ Motorcycle invoicing stays in NANO Sales: it owns the buyer, the chassis
 number and the guarantee, and selling a motorcycle over the parts counter is
 refused.
 
-## Both
+## Both halves, one application
 
 Every computer keeps a complete encrypted database and works without internet.
-NANO Sales synchronizes through a central REST API; NANO Parts Manager
-synchronizes directly with Supabase, where the server half of the same
-protocol lives in the database as PostgreSQL functions. See
-[docs/decisions/001-two-applications-one-core.md](docs/decisions/001-two-applications-one-core.md).
+It synchronizes directly with PostgreSQL (Supabase), where the server half of
+the protocol runs inside the application rather than as a separate service.
+
+The shop and the store house were two applications over one core until
+2026-12-15. See
+[docs/decisions/002-one-application.md](docs/decisions/002-one-application.md)
+for why they became one, and
+[001](docs/decisions/001-two-applications-one-core.md) for why splitting them
+was cheap to undo.
 
 | Part | Technology | Location |
 |---|---|---|
-| Desktop shells | Tauri 2 | `apps/desktop/src-tauri`, `apps/parts/src-tauri` |
-| Interfaces | React 19, TypeScript, Vite, Tailwind CSS 4 | `apps/desktop/src`, `apps/parts/src` |
+| Desktop shell | Tauri 2 | `apps/desktop/src-tauri` |
+| Interface | React 19, TypeScript, Vite, Tailwind CSS 4 | `apps/desktop/src` |
 | Desktop core (business logic, auth, sync, backups) | Rust, SQLite + SQLCipher | `crates/nano-core` |
 | Shared data model, validation, permissions, sync protocol | Rust | `crates/nano-shared` |
 | Central server for Sales (REST API) | Rust (axum), PostgreSQL | `crates/nano-server` |
 | PostgreSQL schema for Sales | SQL | `db/postgres` (same as `crates/nano-server/migrations`) |
-| PostgreSQL schema + sync protocol for Parts | SQL (Supabase) | `db/supabase/migrations` |
+| PostgreSQL schema, generated from the registry | SQL (Supabase) | `db/supabase/public` |
 | Server deployment | Docker Compose, Caddy | `deploy` |
 | CI and Windows release | GitHub Actions | `.github/workflows` |
 
@@ -98,10 +103,8 @@ For developers (English): [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Quick start (development)
 
-Either application, swapping `desktop` for `parts`:
-
 ```bash
-cd apps/desktop   # or apps/parts
+cd apps/desktop
 npm ci
 npm run tauri dev
 ```
@@ -123,10 +126,9 @@ NANO_TEST_DATABASE_URL=postgres://nano:nano@localhost:5432/nano_test NANO_SUPABA
 
 ```bash
 cd apps/desktop && npm test
-cd apps/parts && npm test
 ```
 
-Apply the warehouse schema to a Supabase project:
+Apply the schema to a Supabase project:
 
 ```bash
 SUPABASE_DB_URL='postgresql://postgres:PASSWORD@db.PROJECT.supabase.co:5432/postgres' NANO_PARTS_BOOTSTRAP_TOKEN="$(openssl rand -hex 24)"   deploy/supabase-apply.sh

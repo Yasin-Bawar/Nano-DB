@@ -38,13 +38,11 @@ function edit(relative, pattern, replacement) {
 
 console.log(`Setting version ${version} in:`);
 
-// The Rust workspace, which both `src-tauri` crates inherit.
+// The Rust workspace, which the `src-tauri` crate inherits.
 edit("Cargo.toml", /^version = "\d+\.\d+\.\d+"$/m, `version = "${version}"`);
 
-for (const app of ["desktop", "parts"]) {
-  edit(`apps/${app}/package.json`, /^  "version": "\d+\.\d+\.\d+",$/m, `  "version": "${version}",`);
-  edit(`apps/${app}/src-tauri/tauri.conf.json`, /^  "version": "\d+\.\d+\.\d+",$/m, `  "version": "${version}",`);
-}
+edit("apps/desktop/package.json", /^  "version": "\d+\.\d+\.\d+",$/m, `  "version": "${version}",`);
+edit("apps/desktop/src-tauri/tauri.conf.json", /^  "version": "\d+\.\d+\.\d+",$/m, `  "version": "${version}",`);
 
 // Cargo.lock records the version of every workspace crate too, and CI builds
 // with `--locked`, which refuses to run when the lock disagrees with the
@@ -56,7 +54,7 @@ for (const app of ["desktop", "parts"]) {
 // of than an escaped regular expression.
 {
   const path = join(root, "Cargo.lock");
-  const members = new Set(["nano-shared", "nano-core", "nano-server", "nano-desktop", "nano-parts"]);
+  const members = new Set(["nano-shared", "nano-core", "nano-server", "nano-desktop"]);
   const lines = readFileSync(path, "utf8").split("\n");
   let changed = 0;
   for (let i = 0; i < lines.length - 1; i++) {

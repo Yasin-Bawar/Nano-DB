@@ -1,6 +1,10 @@
 # Two applications, one core
 
-**Status:** accepted · **Date:** 2026-12-10
+**Status:** superseded by [002](002-one-application.md) · **Date:** 2026-12-10
+
+> Superseded on 2026-12-15. The two applications became one; `Domain` stayed,
+> and it is what made merging them a change of one value rather than a rewrite.
+> This record is kept because the reasoning in it is why the merge was cheap.
 
 ## What was asked for
 

@@ -59,24 +59,6 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  parts-frontend:
-    name: Parts frontend (types, tests, build)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/parts
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/parts/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-
   windows:
     name: Windows desktop build check
     runs-on: windows-latest
@@ -88,20 +70,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            apps/desktop/package-lock.json
-            apps/parts/package-lock.json
-      - name: Build sales frontend
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Build the frontend
         working-directory: apps/desktop
         run: |
           npm ci
           npm run build
-      - name: Build parts frontend
-        working-directory: apps/parts
-        run: |
-          npm ci
-          npm run build
-      - name: Check both desktop crates
-        run: cargo check --locked -p nano-desktop -p nano-parts
+      - name: Check the desktop crate
+        run: cargo check --locked -p nano-desktop
       - name: Core tests on Windows (keyring, SQLCipher)
         run: cargo test --locked -p nano-core

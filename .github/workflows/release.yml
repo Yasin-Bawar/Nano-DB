@@ -33,13 +33,11 @@ jobs:
       matrix:
         include:
           - app: desktop
-            name: NANO Sales
-            artifact: nano-sales-windows-installers
+            name: NANO
+            artifact: nano-windows-installers
+            # Not renamed, and must not be: every installed copy polls this
+            # exact file name for updates, so changing it strands them.
             feed: latest-sales.json
-          - app: parts
-            name: NANO Parts Manager
-            artifact: nano-parts-windows-installers
-            feed: latest-parts.json
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
