@@ -144,6 +144,8 @@ fn permission_catalog_is_the_warehouses_own() {
     assert!(perms.contains(&"settings.manage"));
     assert!(!perms.contains(&"sales.create"));
     // `counter` is the limited account the brief asks for: sells and takes
-    // money, moves no stock.
-    assert_eq!(roles, vec!["admin", "warehouse", "counter"]);
+    // money, moves no stock. `owner` reads the business wherever it is run
+    // from -- what is on the shelf and what it is worth is his question
+    // whichever half of the application is serving it.
+    assert_eq!(roles, vec!["admin", "owner", "warehouse", "counter"]);
 }

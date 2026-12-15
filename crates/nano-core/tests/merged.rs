@@ -14,7 +14,10 @@
 
 mod common;
 
-use nano_core::Domain;
+use std::sync::Arc;
+
+use nano_core::keystore::MemoryStore;
+use nano_core::{Api, Domain};
 use serde_json::json;
 
 fn merged() -> common::TestApp {
@@ -198,10 +201,10 @@ fn the_administrator_is_offered_every_role_and_permission() {
         nano_shared::Permission::ALL.len(),
         "a merged build grants every permission there is"
     );
-    assert_eq!(roles.len(), 7, "every job in the shop and the warehouse");
+    assert_eq!(roles.len(), 8, "every job in the shop and the warehouse");
 
     // Named jobs from each half, so a reordering of the enum cannot hide one.
-    for expected in ["sales", "technician", "warehouse", "counter", "admin"] {
+    for expected in ["sales", "technician", "warehouse", "counter", "admin", "owner"] {
         assert!(roles.iter().any(|r| r["role"] == json!(expected)), "role `{expected}` is offered");
     }
     // A permission from each half, by name.
@@ -215,6 +218,19 @@ fn the_administrator_is_offered_every_role_and_permission() {
     let granted = warehouse["permissions"].as_array().unwrap();
     assert!(granted.iter().any(|p| p == "stock.move"));
     assert!(!granted.iter().any(|p| p == "sales.create"), "the store keeper writes no invoices");
+
+    // The owner reads the business without running the day's work. The pair
+    // that matters is `stock.view` without `stock.move`: he sees what is on
+    // the shelf and what it is worth, and the ledger stays the store
+    // keeper's to write.
+    let owner = roles.iter().find(|r| r["role"] == json!("owner")).unwrap();
+    let his = owner["permissions"].as_array().unwrap();
+    for may in ["stock.view", "stock_reports.view", "reports.view", "accounting.view", "settings.manage"] {
+        assert!(his.iter().any(|p| p == may), "the owner may `{may}`");
+    }
+    for may_not in ["stock.move", "stock.count", "production.record", "parts.edit", "users.manage", "audit.view"] {
+        assert!(!his.iter().any(|p| p == may_not), "the owner does not `{may_not}`");
+    }
 }
 
 /// Settings are two lists chained. A merged build has to see both, because one
@@ -250,4 +266,125 @@ fn one_database_holds_every_entity() {
             .unwrap();
         assert_eq!(n, 1, "entity `{}` has no table in a merged build", def.name);
     }
+}
+
+// ------------------------------------------- the shop that was here already
+
+/// Open a file-backed application twice over one database, the way an update
+/// does: the first call is the build the shop had, the second the build it
+/// has now.
+fn reopen(dir: &std::path::Path, secrets: Arc<MemoryStore>, server: Arc<common::FakeServer>, domain: Domain) -> Api {
+    Api::open(dir, secrets, common::factory(server), domain).unwrap()
+}
+
+/// The upgrade every existing shop actually performs.
+///
+/// NANO was installed when it sold motorcycles and nothing else, so set-up
+/// wrote no storage locations -- that build had no warehouse to keep. The
+/// merged build serves both halves against the same database, and until this
+/// was fixed every stock movement was refused with "the storage location
+/// «warehouse» is not defined": a thing the shop was never given the chance
+/// to define, named in a message that offers nowhere to go.
+#[test]
+fn a_shop_upgraded_from_the_motorcycle_application_can_still_move_stock() {
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let server = Arc::new(common::FakeServer::default());
+
+    // Yesterday: the motorcycle application, set up and used.
+    {
+        let api = reopen(dir.path(), secrets.clone(), server.clone(), Domain::Sales);
+        api.call(
+            None,
+            "setup.create_store",
+            json!({ "store_name": "NANO کابل", "device_name": "Counter-1",
+                    "admin_username": "Admin", "admin_full_name": "مدیر", "admin_password": "admin1234" }),
+        )
+        .unwrap();
+        let conn = api.conn.lock().unwrap();
+        // Not merely empty: the motorcycle application keeps no stock, so the
+        // table it would be kept in is not part of its schema at all.
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'locations'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "the motorcycle application has nowhere to keep stock");
+    }
+
+    // Today: the same database, opened by the one application.
+    let api = reopen(dir.path(), secrets, server.clone(), Domain::All);
+    let app = common::TestApp { admin: common::login(&api, "admin", "admin1234"), api, server };
+
+    let listed = app.call("locations.list", json!({}));
+    let places = listed.as_array().unwrap();
+    assert_eq!(places.len(), 3, "the store house, the assembly store and the shop are put back");
+    for kind in ["warehouse", "assembly", "shop"] {
+        assert!(places.iter().any(|l| l["kind"] == json!(kind)), "`{kind}` is defined");
+    }
+
+    // And the movement that used to be refused now goes through, without the
+    // screen naming a location: with one store house there is nothing to pick.
+    let part = app.call(
+        "parts.save",
+        json!({ "row": { "sku": "BRK-1", "name_fa": "لنت ترمز", "pack_qty": 1, "purpose": "shop", "sale_price": 600 } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.call("stock.receive", json!({ "lines": [{ "part_id": part, "qty": 10, "unit_cost": 300 }] }));
+    let balances = app.call("stock.balances", json!({ "q": "" }));
+    let rows = balances["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["on_hand"], json!(10), "ten pads in the store house");
+}
+
+/// Putting them back must not make a second set, and must not undo a renaming.
+/// A shop that calls its store house something else still has exactly one.
+#[test]
+fn a_renamed_store_house_is_left_alone_when_the_application_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let server = Arc::new(common::FakeServer::default());
+
+    let id = {
+        let api = reopen(dir.path(), secrets.clone(), server.clone(), Domain::All);
+        let app = common::TestApp {
+            admin: {
+                api.call(
+                    None,
+                    "setup.create_store",
+                    json!({ "store_name": "NANO کابل", "device_name": "Counter-1",
+                            "admin_username": "Admin", "admin_full_name": "مدیر", "admin_password": "admin1234" }),
+                )
+                .unwrap();
+                common::login(&api, "admin", "admin1234")
+            },
+            api,
+            server: server.clone(),
+        };
+        let listed = app.call("locations.list", json!({}));
+        let house = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["kind"] == json!("warehouse"))
+            .cloned()
+            .expect("set-up defined a store house");
+        // The shop renames it and gives it a code of its own.
+        app.call(
+            "locations.save",
+            json!({ "row": { "id": house["id"], "code": "GDM", "name": "گدام کلان", "kind": "warehouse", "active": true } }),
+        );
+        house["id"].as_str().unwrap().to_string()
+    };
+
+    // Reopening runs the repair again.
+    let api = reopen(dir.path(), secrets, server.clone(), Domain::All);
+    let app = common::TestApp { admin: common::login(&api, "admin", "admin1234"), api, server };
+    let listed = app.call("locations.list", json!({}));
+    let places = listed.as_array().unwrap();
+    assert_eq!(places.len(), 3, "still three places, not six");
+    let houses: Vec<_> = places.iter().filter(|l| l["kind"] == json!("warehouse")).collect();
+    assert_eq!(houses.len(), 1, "one store house, not two");
+    assert_eq!(houses[0]["id"], json!(id), "the same row");
+    assert_eq!(houses[0]["name"], json!("گدام کلان"), "keeping the name the shop gave it");
 }

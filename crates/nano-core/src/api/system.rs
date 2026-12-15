@@ -54,7 +54,7 @@ pub fn device_info(conn: &Connection) -> ApiResult<Value> {
         .unwrap_or(Value::Null))
 }
 
-fn users_exist(conn: &Connection) -> ApiResult<bool> {
+pub(super) fn users_exist(conn: &Connection) -> ApiResult<bool> {
     Ok(db::scalar_i64(conn, "SELECT count(*) FROM users WHERE deleted = 0", &[])? > 0)
 }
 
