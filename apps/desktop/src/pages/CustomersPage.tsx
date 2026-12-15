@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Plus, Users } from "lucide-react";
 import { useRpc, useDebounced } from "../lib/hooks";
 import { useAuth } from "../context/AuthContext";
-import { faDigits, formatDate, formatNumber } from "../lib/format";
+import { faDigits, formatDate, formatMoney, formatNumber } from "../lib/format";
 import { DataTable } from "../components/DataTable";
 import { SearchInput } from "../components/inputs";
 import { Button, ErrorBox, PageHeader } from "../components/ui";
@@ -61,6 +61,28 @@ export default function CustomersPage() {
             align: "end",
             sortable: true,
             render: (r) => faDigits(r.owned_count),
+          },
+          {
+            key: "sale_count",
+            header: "خرید پرزه",
+            align: "center",
+            render: (r) => (r.sale_count ? faDigits(r.sale_count) : <span className="text-slate-300">—</span>),
+          },
+          {
+            key: "balance",
+            header: "بدهی",
+            align: "end",
+            // Zero is a dash rather than ۰ افغانی: owing nothing is the normal
+            // case and should not read as a figure.
+            render: (r) =>
+              r.balance ? (
+                <span className={r.balance > 0 ? "num font-medium text-amber-700" : "num text-emerald-700"}>
+                  {formatMoney(Math.abs(r.balance))}
+                  {r.balance < 0 ? " (پیش‌پرداخت)" : ""}
+                </span>
+              ) : (
+                <span className="text-slate-300">—</span>
+              ),
           },
           {
             key: "last_invoice_date",

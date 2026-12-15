@@ -29,7 +29,10 @@ function StoreSettings() {
     setErr(null);
     try {
       const keys = ["store_name", "store_phone", "store_address", "warranty_terms_motorcycle",
-        "warranty_terms_battery", "free_service_terms", "free_service_months", "free_service_visits", "currency_label"];
+        "warranty_terms_battery", "free_service_terms", "free_service_months", "free_service_visits", "currency_label",
+        // The warehouse half: printed on the sheet the shop's worker signs
+        // when goods leave the store house.
+        "dispatch_note_footer"];
       const values = Object.fromEntries(keys.map((k) => [k, v[k] ?? ""]));
       setV(await rpc("settings.save", { values }));
       toast.success("تنظیمات ذخیره شد و به کمپیوترهای دیگر ارسال می‌شود");
@@ -41,17 +44,19 @@ function StoreSettings() {
   };
   if (loading && !data) return null;
   return (
-    <Card title="مشخصات فروشگاه و چاپ">
+    <Card title="مشخصات فروشگاه، گدام و چاپ">
       <ErrorBox message={error ?? (err && !err.field ? err.message : null)} />
       <div className="grid max-w-4xl gap-4 md:grid-cols-2">
         <Field label="نام فروشگاه" required error={err?.field === "store_name" ? err.message : null}><Input value={v.store_name ?? ""} onChange={(e) => set("store_name", e.target.value)} disabled={!editable} /></Field>
         <Field label="شماره تماس"><Input value={v.store_phone ?? ""} onChange={(e) => set("store_phone", e.target.value)} className="ltr text-left" disabled={!editable} /></Field>
         <Field label="آدرس" className="md:col-span-2"><Input value={v.store_address ?? ""} onChange={(e) => set("store_address", e.target.value)} disabled={!editable} /></Field>
+        <Field label="واحد پول" hint="روی چاپ‌ها نشان داده می‌شود"><Input value={v.currency_label ?? ""} onChange={(e) => set("currency_label", e.target.value)} disabled={!editable} /></Field>
         <Field label="مدت آچارکشی رایگان (ماه)" hint="پیش‌فرض فاکتور جدید"><Input value={v.free_service_months ?? ""} onChange={(e) => set("free_service_months", e.target.value)} className="ltr text-left" disabled={!editable} /></Field>
         <Field label="تعداد مراجعه رایگان" hint="پیش‌فرض فاکتور جدید"><Input value={v.free_service_visits ?? ""} onChange={(e) => set("free_service_visits", e.target.value)} className="ltr text-left" disabled={!editable} /></Field>
         <Field label="شرایط گرانتی موترسایکل" hint="برای سابقه فروشگاه نگهداری می‌شود" className="md:col-span-2"><Textarea value={v.warranty_terms_motorcycle ?? ""} onChange={(e) => set("warranty_terms_motorcycle", e.target.value)} disabled={!editable} /></Field>
         <Field label="شرایط گرانتی باتری" hint="روی کارت گرانتی چاپ می‌شود" className="md:col-span-2"><Textarea value={v.warranty_terms_battery ?? ""} onChange={(e) => set("warranty_terms_battery", e.target.value)} disabled={!editable} /></Field>
         <Field label="شرایط آچارکشی رایگان" hint="روی فاکتور چاپ می‌شود" className="md:col-span-2"><Textarea value={v.free_service_terms ?? ""} onChange={(e) => set("free_service_terms", e.target.value)} disabled={!editable} /></Field>
+        <Field label="متن پایین برگه تحویل" hint="روی برگه‌ای که کارگر فروشگاه هنگام تحویل جنس امضا می‌کند چاپ می‌شود" className="md:col-span-2"><Textarea value={v.dispatch_note_footer ?? ""} onChange={(e) => set("dispatch_note_footer", e.target.value)} disabled={!editable} /></Field>
       </div>
       {editable && <Button className="mt-4" variant="primary" icon={<Save className="size-4" />} loading={busy} onClick={save}>ذخیره</Button>}
     </Card>
