@@ -11,9 +11,10 @@
 -- holds the only database credentials. Here the credentials are in the client,
 -- so the database itself has to be the boundary.
 
--- Extensions the sync functions need: digest/crypt for token hashing and
--- password verification, gen_random_uuid for the epoch.
-create extension if not exists pgcrypto with schema extensions;
+-- pgcrypto is installed by 003_sync.sql, which is the first file to use it.
+-- It was created here until it turned out that 003 had already called
+-- `digest`, two migrations earlier. `gen_random_uuid` needs no extension: it
+-- has been part of PostgreSQL itself since version 13.
 
 -- --------------------------------------------------------------- lock down
 

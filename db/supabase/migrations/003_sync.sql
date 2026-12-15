@@ -18,11 +18,19 @@
 --   * `version` gives optimistic concurrency, so two computers editing one row
 --     produce a conflict rather than a silent overwrite.
 
+-- pgcrypto, for the token hashing and password checking just below. It used
+-- to be installed by 004_security.sql, two files after the first use: every
+-- Supabase project has it already, so nothing complained there, but applying
+-- these migrations to a plain PostgreSQL failed here with
+-- `function digest(text, unknown) does not exist`.
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
 -- ------------------------------------------------------------------ helpers
 
 create or replace function stock.hash_token(token text)
 returns text language sql immutable as $$
-  select encode(digest(token, 'sha256'), 'hex');
+  select encode(extensions.digest(token, 'sha256'), 'hex');
 $$;
 
 -- Authenticate a device by its bearer token, and record that it was seen.
@@ -149,12 +157,12 @@ begin
     select * into u from stock.users
      where lower(username) = admin_user and role = 'admin' and active and not deleted;
     if not found or u.password_hash is null
-       or not (crypt(admin_pass, u.password_hash) = u.password_hash) then
+       or not (extensions.crypt(admin_pass, u.password_hash) = u.password_hash) then
       raise exception 'نام کاربری یا رمز عبور مدیر نادرست است' using errcode = 'insufficient_privilege';
     end if;
   end if;
 
-  new_token := encode(gen_random_bytes(32), 'hex');
+  new_token := encode(extensions.gen_random_bytes(32), 'hex');
 
   -- A computer that has already issued document numbers keeps its code, or its
   -- next invoice number could collide with another computer's.
