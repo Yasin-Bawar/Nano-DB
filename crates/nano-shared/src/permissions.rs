@@ -270,6 +270,17 @@ impl Role {
     pub fn for_domain(app: crate::Domain) -> &'static [Role] {
         match app {
             crate::Domain::Stock => &[Role::Admin, Role::Warehouse, Role::Counter],
+            // A build serving everything offers every role, because every job
+            // in the shop can be done from it. `Admin` is listed once.
+            crate::Domain::All => &[
+                Role::Admin,
+                Role::Sales,
+                Role::Technician,
+                Role::BatteryTech,
+                Role::MotorcycleTech,
+                Role::Warehouse,
+                Role::Counter,
+            ],
             _ => &[Role::Admin, Role::Sales, Role::Technician, Role::BatteryTech, Role::MotorcycleTech],
         }
     }

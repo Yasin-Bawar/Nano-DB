@@ -33,7 +33,11 @@ impl AppState {
 
 fn open_api(data_dir: &std::path::Path) -> Result<Arc<Api>, ApiError> {
     let secrets = Arc::from(platform_store(data_dir, "default"));
-    Api::open(data_dir, secrets, pg_factory(Domain::Sales), Domain::Sales).map(Arc::new)
+    // `All`: one window for the whole business. The database this opens gains
+    // the warehouse tables alongside the invoice ones -- every statement that
+    // creates them is `IF NOT EXISTS`, so a shop upgrading from a sales-only
+    // build keeps every row it already had and simply acquires the rest.
+    Api::open(data_dir, secrets, pg_factory(Domain::All), Domain::All).map(Arc::new)
 }
 
 /// The single entry point used by the user interface.

@@ -226,14 +226,18 @@ CREATE INDEX IF NOT EXISTS idx_payments_ref ON payments(ref_entity, ref_id);
 
 /// The index batch for one application: the shared indexes plus its own.
 fn indexes(app: Domain) -> String {
-    let own = match app {
-        Domain::Sales => SALES_INDEXES,
-        Domain::Stock => STOCK_INDEXES,
+    let (sales, stock) = match app {
+        Domain::Sales => (SALES_INDEXES, ""),
+        Domain::Stock => ("", STOCK_INDEXES),
+        // Serving everything means carrying every table, so every index is
+        // wanted; each statement is `IF NOT EXISTS`, so the two lists together
+        // are as safe to run as either alone.
+        Domain::All => (SALES_INDEXES, STOCK_INDEXES),
         // `Shared` is a column tag, not an application. Nothing opens a
         // database as `Shared`, but treat it as "shared tables only".
-        Domain::Shared => "",
+        Domain::Shared => ("", ""),
     };
-    format!("{SHARED_INDEXES}{own}")
+    format!("{SHARED_INDEXES}{sales}{stock}")
 }
 
 /// Add registry columns an existing table does not have yet.

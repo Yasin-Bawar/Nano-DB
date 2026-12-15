@@ -50,10 +50,15 @@ const SEARCH_FILTER: &str = "c.deleted = 0 AND (c.full_name LIKE ?1 ESCAPE '\\' 
 /// Nothing here is optional decoration: it is the figure the person at the
 /// counter asks for before anything else — how many machines he bought, or how
 /// much he owes.
-fn counts_sql(app: Domain) -> &'static str {
+fn counts_sql(app: Domain) -> std::borrow::Cow<'static, str> {
     match app {
-        Domain::Stock => STOCK_COUNTS_SQL,
-        _ => COUNTS_SQL,
+        Domain::Stock => STOCK_COUNTS_SQL.into(),
+        // Both lists. They name different columns -- machines bought on one
+        // side, counter sales and what is owed on the other -- so a build
+        // serving everything answers both questions in one query rather than
+        // making the counter open a second screen.
+        Domain::All => format!("{COUNTS_SQL},{STOCK_COUNTS_SQL}").into(),
+        _ => COUNTS_SQL.into(),
     }
 }
 
@@ -96,7 +101,7 @@ pub fn get(conn: &Connection, ctx: &Ctx, app: Domain, params: Value) -> ApiResul
     // The domain test is not redundant with the permission: an administrator
     // holds every permission in both applications, so without it the warehouse
     // would ask for an `invoices` table it has no reason to have.
-    let (bought, owned, previously_owned) = if app == Domain::Sales && ctx.can(Permission::SalesView) {
+    let (bought, owned, previously_owned) = if app.has(Domain::Sales) && ctx.can(Permission::SalesView) {
         let bought = db::query_json(
             conn,
             &format!(
@@ -134,7 +139,7 @@ pub fn get(conn: &Connection, ctx: &Ctx, app: Domain, params: Value) -> ApiResul
         (json!([]), json!([]), json!([]))
     };
 
-    let visits = if app == Domain::Sales && ctx.can(Permission::ServiceView) {
+    let visits = if app.has(Domain::Sales) && ctx.can(Permission::ServiceView) {
         json!(db::query_json(
             conn,
             "SELECT v.id, v.visit_date, v.is_free, v.charge, v.work_done, v.invoice_id, i.invoice_no
@@ -148,7 +153,7 @@ pub fn get(conn: &Connection, ctx: &Ctx, app: Domain, params: Value) -> ApiResul
     };
 
     // What he has bought over the parts counter, and what he still owes on it.
-    let (parts_sales, payments, balance) = if app == Domain::Stock && ctx.can(Permission::PartsSalesView) {
+    let (parts_sales, payments, balance) = if app.has(Domain::Stock) && ctx.can(Permission::PartsSalesView) {
         let sales = db::query_json(
             conn,
             "SELECT s.id, s.doc_no, s.sale_date, s.total, s.discount, s.paid, s.price_mode,
@@ -243,6 +248,21 @@ pub fn delete(conn: &Connection, ctx: &Ctx, app: Domain, params: Value) -> ApiRe
         Domain::Stock => db::scalar_i64(
             conn,
             "SELECT (SELECT count(*) FROM sales WHERE customer_id = ?1 AND deleted = 0)
+                  + (SELECT count(*) FROM payments
+                     WHERE party_kind = 'customer' AND party_id = ?1 AND deleted = 0)",
+            &[id.clone().into()],
+        )?,
+        // A build serving everything has to ask both halves. Falling through to
+        // the invoice check alone would let a customer who owes money on a
+        // counter sale be deleted, because the tables that record it are right
+        // there in the same database -- the comment above only holds while the
+        // two halves are separate applications that cannot see each other.
+        Domain::All => db::scalar_i64(
+            conn,
+            "SELECT (SELECT count(*) FROM invoices WHERE customer_id = ?1 OR current_owner_id = ?1)
+                  + (SELECT count(*) FROM ownership_transfers WHERE from_customer_id = ?1 OR to_customer_id = ?1)
+                  + (SELECT count(*) FROM free_service_visits WHERE customer_id = ?1)
+                  + (SELECT count(*) FROM sales WHERE customer_id = ?1 AND deleted = 0)
                   + (SELECT count(*) FROM payments
                      WHERE party_kind = 'customer' AND party_id = ?1 AND deleted = 0)",
             &[id.clone().into()],

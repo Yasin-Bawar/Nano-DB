@@ -50,12 +50,16 @@ pub const SALES_DEFAULTS: &[(&str, &str)] = &[
 /// `settings` is a shared entity, so without this filter the warehouse would
 /// store — and synchronize — the warranty wording it has no screen for.
 pub fn defaults(app: nano_shared::Domain) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    let own = match app {
-        nano_shared::Domain::Stock => STOCK_DEFAULTS,
-        nano_shared::Domain::Sales => SALES_DEFAULTS,
-        nano_shared::Domain::Shared => &[],
+    // Two slices rather than one, so a build serving everything recognizes both
+    // lists. Keys are unique across all three (a unit test enforces it), so
+    // chaining them cannot shadow a setting.
+    let (sales, stock) = match app {
+        nano_shared::Domain::Stock => (&[][..], STOCK_DEFAULTS),
+        nano_shared::Domain::Sales => (SALES_DEFAULTS, &[][..]),
+        nano_shared::Domain::All => (SALES_DEFAULTS, STOCK_DEFAULTS),
+        nano_shared::Domain::Shared => (&[][..], &[][..]),
     };
-    SHARED_DEFAULTS.iter().chain(own.iter())
+    SHARED_DEFAULTS.iter().chain(sales.iter()).chain(stock.iter())
 }
 
 /// One key, looked up across every application's defaults. Keys are unique

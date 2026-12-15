@@ -42,12 +42,29 @@ pub enum Domain {
     Sales,
     /// NANO Parts Manager: the parts catalog and the stock ledger.
     Stock,
+    /// One application serving every domain: the shop and the warehouse in a
+    /// single window.
+    ///
+    /// This is a value an *application* is opened with, never an entity's own
+    /// domain -- no row in `ENTITIES` is `All`, because every entity belongs to
+    /// a real part of the business. It exists so that one build can carry the
+    /// invoice tables and the stock ledger at once.
+    All,
 }
 
 impl Domain {
     /// Whether an entity of this domain belongs in an application serving `app`.
     pub fn belongs_to(self, app: Domain) -> bool {
-        self == Domain::Shared || self == app
+        app == Domain::All || self == Domain::Shared || self == app
+    }
+
+    /// Whether an application serving `self` has `feature`'s screens and tables.
+    ///
+    /// The mirror of [`belongs_to`](Self::belongs_to), written from the
+    /// application's side so a caller asking "does this build do sales?" reads
+    /// as `app.has(Domain::Sales)` rather than inside out.
+    pub fn has(self, feature: Domain) -> bool {
+        feature.belongs_to(self)
     }
 }
 
