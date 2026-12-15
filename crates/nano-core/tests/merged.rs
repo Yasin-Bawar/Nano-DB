@@ -1,0 +1,253 @@
+//! One application serving the shop and the warehouse from one database.
+//!
+//! Everything else in this suite opens either `Domain::Sales` or
+//! `Domain::Stock`. Those two can each be wrong in ways the other hides: a
+//! query naming a table the other half owns, a rule that only one side
+//! enforces. This file opens `Domain::All` — the build that actually ships —
+//! and holds the things that are only true there:
+//!
+//! * both halves' methods answer, and a customer's figures carry both lists;
+//! * a customer who owes money over the parts counter cannot be deleted,
+//!   which is the rule a merged build has to enforce for itself because
+//!   neither half's own check covers the other's tables;
+//! * the administration page is offered every role, permission and setting.
+
+mod common;
+
+use nano_core::Domain;
+use serde_json::json;
+
+fn merged() -> common::TestApp {
+    common::TestApp::for_domain(Domain::All, "NANO کابل", "Counter-1")
+}
+
+/// The shop house of a merged build: one part on the shelf, sold over the
+/// counter, and one motorcycle invoice — the two halves in one database.
+fn shop_location(app: &common::TestApp) -> String {
+    app.call("locations.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["kind"] == json!("shop"))
+        .and_then(|l| l["id"].as_str())
+        .expect("a merged build still creates the shop location")
+        .to_string()
+}
+
+// ------------------------------------------------------- both halves answer
+
+/// The dispatch in `api/mod.rs` refuses a method whose domain does not belong
+/// to the build. A merged build must accept both lists, or half the window is
+/// dead however well the pages render.
+#[test]
+fn both_halves_of_the_application_answer() {
+    let app = merged();
+
+    // The shop: a motorcycle invoice, looked up by its chassis number.
+    let invoice = app.invoice("MERGED-1", 180_000);
+    let id = invoice["invoice"]["id"].as_str().unwrap().to_string();
+    let found = app.call("invoices.lookup", json!({ "q": "MERGED-1" }));
+    assert_eq!(found["rows"].as_array().unwrap().len(), 1, "the counter finds the machine by chassis");
+
+    // The warehouse: a part received into the shop and sold over the counter.
+    let loc = shop_location(&app);
+    let part = app.call(
+        "parts.save",
+        json!({ "row": { "sku": "BRK-9", "name_fa": "لنت ترمز", "pack_qty": 1, "purpose": "shop", "sale_price": 600 } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.call(
+        "stock.receive",
+        json!({ "to_location_id": loc, "lines": [{ "part_id": part, "qty": 10, "unit_cost": 300 }] }),
+    );
+    let sale = app.call("parts_sales.create", json!({ "lines": [{ "part_id": part, "qty": 2 }], "paid": 1200 }));
+    assert_eq!(sale["sale"]["total"], json!(1200), "the parts counter prices the sale");
+
+    // Both reporting sides, which are separate method groups.
+    app.call("reports.dashboard", json!({}));
+    app.call("stock_reports.dashboard", json!({}));
+
+    // And the invoice is still readable after all of it.
+    let back = app.call("invoices.get", json!({ "id": id }));
+    assert_eq!(back["invoice"]["mc_chassis_no"], json!("MERGED-1"));
+}
+
+/// A customer is one row shared by both halves, so in a merged build his
+/// figures have to answer both questions at once: how many machines he bought,
+/// and what he still owes at the parts counter. Each half alone names only its
+/// own columns.
+#[test]
+fn a_customers_figures_carry_both_halves() {
+    let app = merged();
+    let loc = shop_location(&app);
+    let part = app.call(
+        "parts.save",
+        json!({ "row": { "sku": "CBL-1", "name_fa": "تار گاز", "pack_qty": 1, "purpose": "shop", "sale_price": 200 } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.call(
+        "stock.receive",
+        json!({ "to_location_id": loc, "lines": [{ "part_id": part, "qty": 20, "unit_cost": 120 }] }),
+    );
+
+    // One man, a machine bought in the shop and a part taken on credit.
+    let invoice = app.invoice("MERGED-2", 200_000);
+    let customer = invoice["invoice"]["customer_id"].as_str().unwrap().to_string();
+    app.call(
+        "parts_sales.create",
+        json!({ "customer_id": customer, "lines": [{ "part_id": part, "qty": 1 }], "paid": 0, "payment_method": "credit" }),
+    );
+
+    let row = &app.call("customers.get", json!({ "id": customer }))["customer"];
+    assert_eq!(row["invoice_count"], json!(1), "the machine he bought");
+    assert_eq!(row["sale_count"], json!(1), "the part he took");
+    assert_eq!(row["balance"], json!(200), "and what he still owes on it");
+
+    let detail = app.call("customers.get", json!({ "id": customer }));
+    assert_eq!(detail["invoices_as_buyer"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["parts_sales"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["balance"], json!(200));
+
+    // The list query names the same columns, and it is a different statement.
+    let listed = app.call("customers.list", json!({ "q": "" }));
+    let found = listed["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(customer)).expect("listed");
+    assert_eq!(found["invoice_count"], json!(1));
+    assert_eq!(found["sale_count"], json!(1));
+    assert_eq!(found["balance"], json!(200));
+}
+
+// --------------------------------------------------- the rule only this build has
+
+/// While the shop and the warehouse were separate programs, each refused a
+/// deletion on the history it could see and trusted the other to do the same.
+/// In one database that reasoning no longer holds: the tables recording an
+/// unpaid counter sale are right there, so this build has to refuse on both.
+#[test]
+fn a_customer_who_owes_at_the_parts_counter_cannot_be_deleted() {
+    let app = merged();
+    let loc = shop_location(&app);
+    let part = app.call(
+        "parts.save",
+        json!({ "row": { "sku": "OIL-1", "name_fa": "روغن", "pack_qty": 1, "purpose": "shop", "sale_price": 400 } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.call(
+        "stock.receive",
+        json!({ "to_location_id": loc, "lines": [{ "part_id": part, "qty": 10, "unit_cost": 200 }] }),
+    );
+
+    // A man with nothing but a parts sale: no invoice, so the motorcycle
+    // side's own check would find nothing and let him go.
+    let customer = app.customer("کریم");
+    app.call(
+        "parts_sales.create",
+        json!({ "customer_id": customer, "lines": [{ "part_id": part, "qty": 1 }], "paid": 0, "payment_method": "credit" }),
+    );
+
+    let err = app.call_err("customers.delete", json!({ "id": customer }));
+    assert_eq!(err.code, "BUSINESS_RULE", "refused as a rule, not as a crash: {err:?}");
+
+    // And he is still there to be billed.
+    let back = app.call("customers.get", json!({ "id": customer }));
+    assert_eq!(back["customer"]["full_name"], json!("کریم"));
+    assert_eq!(back["balance"], json!(400));
+}
+
+/// The same refusal from the other side, which the warehouse half alone would
+/// have missed: a buyer with an invoice and no parts history.
+#[test]
+fn a_customer_with_an_invoice_cannot_be_deleted() {
+    let app = merged();
+    let invoice = app.invoice("MERGED-3", 150_000);
+    let customer = invoice["invoice"]["customer_id"].as_str().unwrap().to_string();
+    let err = app.call_err("customers.delete", json!({ "id": customer }));
+    assert_eq!(err.code, "BUSINESS_RULE", "refused as a rule, not as a crash: {err:?}");
+}
+
+/// A customer with no history on either side still goes, so the rule above is
+/// a rule and not a wall.
+#[test]
+fn a_customer_with_no_history_is_still_deleted() {
+    let app = merged();
+    let customer = app.customer("کسی که چیزی نخریده");
+    app.call("customers.delete", json!({ "id": customer }));
+    let err = app.call_err("customers.get", json!({ "id": customer }));
+    assert_eq!(err.code, "NOT_FOUND", "{err:?}");
+}
+
+// ----------------------------------------------- what the administrator sees
+
+/// The administration page is built from this catalogue. In a merged build it
+/// has to offer every permission and every role in the business, or an
+/// administrator cannot grant a job that the application can perform.
+#[test]
+fn the_administrator_is_offered_every_role_and_permission() {
+    let app = merged();
+    let catalog = app.call("permissions.catalog", json!({}));
+    let perms = catalog["permissions"].as_array().unwrap();
+    let roles = catalog["roles"].as_array().unwrap();
+
+    assert_eq!(
+        perms.len(),
+        nano_shared::Permission::ALL.len(),
+        "a merged build grants every permission there is"
+    );
+    assert_eq!(roles.len(), 7, "every job in the shop and the warehouse");
+
+    // Named jobs from each half, so a reordering of the enum cannot hide one.
+    for expected in ["sales", "technician", "warehouse", "counter", "admin"] {
+        assert!(roles.iter().any(|r| r["role"] == json!(expected)), "role `{expected}` is offered");
+    }
+    // A permission from each half, by name.
+    for expected in ["sales.create", "stock.move", "parts_sales.create", "customers.view"] {
+        assert!(perms.iter().any(|p| p == expected), "permission `{expected}` is offered");
+    }
+
+    // The warehouse keeper's own defaults survive the merge: he runs the
+    // store house and has no business writing motorcycle invoices.
+    let warehouse = roles.iter().find(|r| r["role"] == json!("warehouse")).unwrap();
+    let granted = warehouse["permissions"].as_array().unwrap();
+    assert!(granted.iter().any(|p| p == "stock.move"));
+    assert!(!granted.iter().any(|p| p == "sales.create"), "the store keeper writes no invoices");
+}
+
+/// Settings are two lists chained. A merged build has to see both, because one
+/// window prints the dispatch slip and the warranty card alike.
+#[test]
+fn settings_carry_both_halves() {
+    let app = merged();
+    let s = app.call("settings.get", json!({}));
+    assert!(s.get("warranty_terms_motorcycle").is_some(), "the shop's warranty wording");
+    assert!(s.get("dispatch_note_footer").is_some(), "the warehouse's dispatch slip");
+    assert!(s.get("store_name").is_some(), "and the shared ones");
+
+    // Both are editable from the one settings page.
+    app.call(
+        "settings.save",
+        json!({ "values": { "dispatch_note_footer": "تحویل گرفتم.", "currency_label": "افغانی" } }),
+    );
+    let after = app.call("settings.get", json!({}));
+    assert_eq!(after["dispatch_note_footer"], json!("تحویل گرفتم."));
+    assert_eq!(after["currency_label"], json!("افغانی"));
+}
+
+/// The indexes and tables are generated per domain. A merged build carries
+/// both halves' entities in one file, and a missing index is invisible until
+/// a query is slow — so this asserts the tables themselves are all there.
+#[test]
+fn one_database_holds_every_entity() {
+    let app = merged();
+    for def in nano_shared::ENTITIES {
+        let conn = app.api.conn.lock().unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [def.name], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "entity `{}` has no table in a merged build", def.name);
+    }
+}

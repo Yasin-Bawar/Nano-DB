@@ -104,7 +104,12 @@ pub fn create_store(api: &Api, conn: &Connection, params: Value) -> ApiResult<Va
     settings::write_defaults(&w, api.domain)?;
     // The warehouse cannot record a movement before it has somewhere to move
     // stock from and to, so the store house and the shop exist from the start.
-    if api.domain == nano_shared::Domain::Stock {
+    //
+    // `has`, not `==`: a build serving everything keeps the store house too.
+    // With the equality test a merged install came up with no locations at
+    // all, and every stock movement -- receiving, dispatching, production --
+    // was refused on a shop that had never done anything wrong.
+    if api.domain.has(nano_shared::Domain::Stock) {
         super::catalog::write_default_locations(&w)?;
     }
     settings::put(&w, "store_name", a.store_name.trim())?;
