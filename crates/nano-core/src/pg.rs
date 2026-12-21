@@ -125,7 +125,13 @@ fn connect(url: &str) -> ApiResult<Client> {
         .map_err(|e| ApiError::validation("server_url", format!("رشته اتصال پایگاه داده معتبر نیست: {e}")))?;
     config
         .connect(tokio_postgres_rustls::MakeRustlsConnect::new(tls_config))
-        .map_err(|e| ApiError::new("SYNC_UNAVAILABLE", format!("اتصال به پایگاه داده آنلاین ممکن نشد: {e}")))
+        // `friendly_db_error`, not `{e}`: a connection the database itself
+        // refuses -- a wrong password, a database that is not there, no
+        // connection left in the pool -- comes back as a `DbError`, and that
+        // type's `Display` is the two words "db error" with every useful
+        // thing inside it. A shop told "db error" can do nothing with it, and
+        // neither can anyone they telephone.
+        .map_err(|e| ApiError::new("SYNC_UNAVAILABLE", format!("اتصال به پایگاه داده آنلاین ممکن نشد: {}", friendly_db_error(&e))))
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +413,17 @@ fn friendly_db_error(e: &postgres::Error) -> String {
             "users_username_uq" => "این نام کاربری در سرور قبلاً ثبت شده است".into(),
             "invoices_invoice_no_uq" => "شماره فاکتور تکراری است (کد دستگاه را بررسی کنید)".into(),
             _ if db.code().code().starts_with("23") => format!("قواعد یکپارچگی داده رعایت نشده است ({c})"),
-            _ => format!("خطای پایگاه داده: {}", db.message()),
+            // The two a shop actually meets, named so the message says what
+            // to do rather than what went wrong.
+            "" if db.code().code() == "28P01" => {
+                "رمز پایگاه داده آنلاین نادرست است. این رمز در خود برنامه تنظیم شده، پس نسخه‌ای با رمز درست لازم است.".into()
+            }
+            "" if db.code().code() == "53300" => {
+                "ظرفیت اتصال پایگاه داده آنلاین پر است. کمی بعد دوباره تلاش کنید.".into()
+            }
+            // The code as well as the message: `db.message()` alone is often
+            // the same sentence for several different faults.
+            _ => format!("خطای پایگاه داده [{}]: {}", db.code().code(), db.message()),
         };
     }
     format!("ارتباط با پایگاه داده آنلاین برقرار نشد: {e}")
