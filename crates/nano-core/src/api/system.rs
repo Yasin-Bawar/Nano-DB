@@ -209,6 +209,80 @@ pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> 
     Ok(json!({ "ok": true, "sync": report.ok() }))
 }
 
+/// Connect this computer to the online database without being asked to.
+///
+/// A release build carries the address, and the first computer on an empty
+/// database needs no password -- so when both are true there is nothing for
+/// anyone to decide, and nothing to type. Leaving the shop to find the
+/// synchronization page and submit a form with no fields in it is not a
+/// choice being offered, it is a step that can be forgotten; and when it is
+/// forgotten the shop works away locally believing it is backed up.
+///
+/// Deliberately narrow. It does nothing when:
+///
+/// * the address is not compiled in -- a development build has no business
+///   reaching for a database nobody named;
+/// * this computer is already registered;
+/// * the shop has not been set up here yet, because there is nothing to send
+///   and the computer may be about to join an existing shop instead;
+/// * the online database already holds a shop. Then registering really does
+///   need an administrator's password, and the form on the synchronization
+///   page is the right place to ask for it.
+///
+/// A failure is recorded and swallowed. This runs on the synchronization
+/// timer, so the shop must keep working through a bad line, and the next tick
+/// tries again.
+pub fn auto_register(api: &Api) -> ApiResult<bool> {
+    let Some(url) = online_url(None) else { return Ok(false) };
+    auto_register_to(api, &url)
+}
+
+/// `auto_register` once the address is known.
+///
+/// Split out so the rule above can be exercised on a build with nothing
+/// compiled into it, which is every build but a release one -- including the
+/// one the tests run against.
+pub(crate) fn auto_register_to(api: &Api, url: &str) -> ApiResult<bool> {
+    let (registered, name, code, has_documents, set_up) = {
+        let conn = api.conn.lock().unwrap();
+        let (registered, name, code): (i64, String, String) =
+            conn.query_row("SELECT registered, name, code FROM device", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        (
+            registered == 1,
+            name,
+            code,
+            db::scalar_i64(&conn, "SELECT count(*) FROM counters", &[])? > 0,
+            users_exist(&conn)?,
+        )
+    };
+    if registered || !set_up {
+        return Ok(false);
+    }
+
+    // Ask the database itself whether it is empty rather than assuming:
+    // between this check and the registration another computer may have got
+    // there first, in which case `register` refuses for want of a password
+    // and the error is reported like any other.
+    let transport = (api.transport)(url, api.transport_secret(None)?)?;
+    let resp = transport.register(&RegisterRequest {
+        device_name: name,
+        device_id: api.device_id.clone(),
+        bootstrap_token: None,
+        admin_username: None,
+        admin_password: None,
+        requested_code: has_documents.then_some(code),
+    })?;
+    if resp.device_id != api.device_id {
+        return Err(ApiError::internal("server returned a different device id"));
+    }
+    api.secrets.set(DEVICE_TOKEN, &resp.device_token)?;
+    let conn = api.conn.lock().unwrap();
+    conn.execute("UPDATE device SET registered = 1, server_url = ?1, code = ?2", params![url, resp.device_code])?;
+    let ctx = Ctx::system(&api.device_id);
+    crate::writer::audit_standalone(&conn, &ctx, "device.registered", json!({ "automatic": true }))?;
+    Ok(true)
+}
+
 /// Remember the backend's publishable key before registering, because the
 /// registration call itself already needs it.
 fn store_api_key(api: &Api, key: Option<&str>) -> ApiResult<()> {

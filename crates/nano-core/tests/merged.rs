@@ -388,3 +388,67 @@ fn a_renamed_store_house_is_left_alone_when_the_application_reopens() {
     assert_eq!(houses[0]["id"], json!(id), "the same row");
     assert_eq!(houses[0]["name"], json!("گدام کلان"), "keeping the name the shop gave it");
 }
+
+// ------------------------------------------------- connecting without asking
+
+/// A shop that never visited the synchronization page is still connected.
+///
+/// A release build carries the database address, and the first computer on an
+/// empty database needs no password -- so there is nothing to decide and
+/// nothing to type, and the form the shop was expected to find and submit was
+/// a step that could only be forgotten. When it was forgotten the shop worked
+/// away locally believing it was backed up.
+#[test]
+fn the_first_computer_connects_itself() {
+    let app = merged();
+    assert_eq!(app.call("sync.status", json!({}))["device"]["registered"], json!(false));
+
+    let connected = app.api.connect_online("postgresql://nano@example.test:5432/nano").unwrap();
+    assert!(connected, "nothing to ask, so it connected");
+
+    let asked = app.server.registrations.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].admin_username.is_none(), "an empty database asks for no password");
+    assert!(asked[0].bootstrap_token.is_none(), "and for no token");
+    drop(asked);
+
+    let status = app.call("sync.status", json!({}));
+    assert_eq!(status["device"]["registered"], json!(true));
+    assert_eq!(status["device"]["code"], json!("D07"), "the code the database gave it");
+
+    // And it stays connected rather than registering again on every tick.
+    assert!(!app.api.connect_online("postgresql://nano@example.test:5432/nano").unwrap());
+    assert_eq!(app.server.registrations.lock().unwrap().len(), 1);
+}
+
+/// It must not connect a computer that has nothing to send and may be about to
+/// join a shop that already exists -- that path asks for an administrator and
+/// pulls the shop down, and a device registered behind its back would have
+/// claimed a code first.
+#[test]
+fn a_computer_with_no_shop_on_it_connects_to_nothing() {
+    let server = Arc::new(common::FakeServer::default());
+    let api = Api::open_memory(
+        Arc::new(MemoryStore::default()),
+        common::factory(server.clone()),
+        Domain::All,
+    )
+    .unwrap();
+
+    assert!(!api.connect_online("postgresql://nano@example.test:5432/nano").unwrap());
+    assert!(server.registrations.lock().unwrap().is_empty(), "the database was never contacted");
+}
+
+/// A database that already holds a shop refuses a computer that brings no
+/// password, and that refusal must not be swallowed: the synchronization page
+/// is where the administrator's password is asked for, and the shop has to be
+/// told to go there.
+#[test]
+fn a_database_that_already_holds_a_shop_still_wants_a_password() {
+    let app = merged();
+    *app.server.register_error.lock().unwrap() = Some("اطلاعات ورود مدیر لازم است".into());
+
+    let err = app.api.connect_online("postgresql://nano@example.test:5432/nano").unwrap_err();
+    assert_eq!(err.code, "BAD_REQUEST");
+    assert_eq!(app.call("sync.status", json!({}))["device"]["registered"], json!(false));
+}

@@ -170,9 +170,49 @@ impl Api {
             db::scalar_i64(&conn, "SELECT registered FROM device", &[])? == 1
         };
         if !registered {
-            return Ok(None);
+            // The address is compiled into a release build and the first
+            // computer on an empty database needs no password, so there is
+            // nothing to ask and nobody to ask it of. Connect, then sync in
+            // the same tick rather than making the shop wait for the next.
+            //
+            // Here and not in `open`, because this reaches across the network:
+            // on a bad line a connection attempt can take half a minute, and
+            // the window must not be held shut while it does.
+            match system::auto_register(self) {
+                Ok(false) => return Ok(None),
+                Ok(true) => log::info!("connected to the online database"),
+                Err(e) => {
+                    // Recorded where the synchronization page shows it, not
+                    // raised: a shop with no internet must keep writing
+                    // invoices, and the next tick tries again.
+                    self.note_sync_error(&e);
+                    log::warn!("could not connect to the online database: {e}");
+                    return Ok(None);
+                }
+            }
         }
         system::sync_now(self, None).map(Some)
+    }
+
+    /// Connect this computer to a named online database without asking
+    /// anyone, on the same terms as the automatic path: only when the shop is
+    /// set up here, this computer is not registered, and the database is
+    /// still empty.
+    ///
+    /// A release build resolves the address for itself and never needs this.
+    /// It is for the builds that have nothing compiled in -- the development
+    /// bridge, and the tests, which is where the rule is checked.
+    pub fn connect_online(&self, url: &str) -> ApiResult<bool> {
+        system::auto_register_to(self, url)
+    }
+
+    /// Record a failure where `sync.status` reports it.
+    fn note_sync_error(&self, e: &ApiError) {
+        let mut st = self.status.lock().unwrap();
+        st.online = Some(false);
+        st.last_attempt_at = Some(crate::util::now_ts());
+        st.last_error = Some(e.message.clone());
+        st.last_error_code = Some(e.code.to_string());
     }
 
     /// Current synchronization status (same shape as `sync.status`).

@@ -138,8 +138,10 @@ function RegisterDevice({ onDone, builtIn }: { onDone: () => void; builtIn: bool
       <form className="grid max-w-2xl gap-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <ErrorBox message={err} />
         {builtIn ? (
-          <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm leading-7 text-slate-600">
             آدرس پایگاه داده آنلاین در خود برنامه تنظیم شده است؛ نیازی به وارد کردن آن نیست.
+            برنامه چند ثانیه پس از باز شدن خودش وصل می‌شود و این صفحه نیازی به پر کردن ندارد.
+            فرم زیر فقط وقتی لازم است که پایگاه داده آنلاین از قبل دکان دیگری داشته باشد؛ آنگاه با حساب مدیر همان دکان وصل شوید.
           </p>
         ) : (
           <Field label="آدرس سرور" hint="آدرس را از مسئول فنی بگیرید، مثلاً https://nano.example.com"><Input value={url} onChange={(e) => setUrl(e.target.value)} className="ltr text-left" /></Field>

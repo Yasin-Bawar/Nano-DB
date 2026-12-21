@@ -14,6 +14,11 @@ pub struct FakeServer {
     pub push_status: Mutex<Option<(GroupStatus, String)>>,
     pub pull_rows: Mutex<Vec<ServerRow>>,
     pub offline: Mutex<bool>,
+    /// Every registration the server was asked for, in order.
+    pub registrations: Mutex<Vec<RegisterRequest>>,
+    /// Set to refuse registration, the way a database that already holds a
+    /// shop refuses one that brings no administrator's password.
+    pub register_error: Mutex<Option<String>>,
     /// Server copies returned for conflicts/rejections, by row id.
     pub server_copies: Mutex<std::collections::HashMap<String, Value>>,
 }
@@ -28,6 +33,10 @@ impl Transport for FakeTransport {
         Ok(HealthResponse { status: "ok".into(), protocol: 1, server_time: "".into() })
     }
     fn register(&self, req: &RegisterRequest) -> ApiResult<RegisterResponse> {
+        self.0.registrations.lock().unwrap().push(req.clone());
+        if let Some(msg) = self.0.register_error.lock().unwrap().clone() {
+            return Err(ApiError::bad_request(msg));
+        }
         Ok(RegisterResponse { device_id: req.device_id.clone(), device_code: "D07".into(), device_token: "tok".into(), server_empty: true })
     }
     fn push(&self, req: &PushRequest) -> ApiResult<PushResponse> {
