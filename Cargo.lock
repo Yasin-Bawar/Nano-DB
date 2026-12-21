@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "nano-core"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "argon2",
  "chrono",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "nano-desktop"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "log",
@@ -2595,7 +2595,7 @@ dependencies = [
 
 [[package]]
 name = "nano-server"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "argon2",
  "axum",
@@ -2627,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "nano-shared"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "serde",
