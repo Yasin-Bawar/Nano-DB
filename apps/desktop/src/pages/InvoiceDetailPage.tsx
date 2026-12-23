@@ -8,7 +8,7 @@ import {
 } from "../components/ui";
 import { DataTable, type Column } from "../components/DataTable";
 import { ConfirmDialog, Modal } from "../components/Modal";
-import { CustomerPicker, DateInput, MoneyInput, NumberInput, type CustomerOption } from "../components/inputs";
+import { CustomerPicker, DateInput, MoneyInput, NumberInput, CardInput, type CustomerOption } from "../components/inputs";
 import { MediaCapture } from "../components/MediaCapture";
 import { useToast } from "../components/Toast";
 import { ApiError, rpc } from "../lib/api";
@@ -159,6 +159,9 @@ export default function InvoiceDetailPage() {
                 <span className="ltr">{inv.mc_motor_no ?? "—"}</span>
               </InfoRow>
               <InfoRow label="قدرت موتور">{inv.mc_motor_power_w ? `${faDigits(inv.mc_motor_power_w)} وات` : "—"}</InfoRow>
+              <InfoRow label="کارت NFC">
+                {inv.nfc_uid ? <span className="ltr">{inv.nfc_uid}</span> : <span className="text-slate-400">کارت داده نشده</span>}
+              </InfoRow>
               {inv.mc_notes && <InfoRow label="یادداشت">{inv.mc_notes}</InfoRow>}
             </div>
           </Card>
@@ -502,6 +505,7 @@ const EDITABLE = [
   "mc_chassis_no",
   "mc_motor_no",
   "mc_motor_power_w",
+  "nfc_uid",
   "mc_notes",
   "bat_brand",
   "bat_model",
@@ -599,6 +603,13 @@ function EditModal({
         {text("mc_color", "رنگ")}
         {text("mc_chassis_no", "شماره شاسی", true)}
         {text("mc_motor_no", "شماره موتور", true)}
+        <Field
+          label="شماره کارت NFC"
+          hint="کارت را روی ریدر بگذارید. برای برداشتن کارت گم‌شده، خانه را خالی بگذارید."
+          error={fe("nfc_uid")}
+        >
+          <CardInput value={f.nfc_uid ?? ""} onChange={(v) => set("nfc_uid", v)} placeholder="کارت را اسکن کنید" />
+        </Field>
         <Field label="قدرت موتور (وات)" error={fe("mc_motor_power_w")}>
           <NumberInput value={f.mc_motor_power_w} min={0} onChange={(v) => set("mc_motor_power_w", v)} />
         </Field>

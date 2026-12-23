@@ -126,6 +126,7 @@ create table if not exists public.invoices (
   mc_chassis_no text,
   mc_motor_no text,
   mc_motor_power_w bigint,
+  nfc_uid text,
   mc_notes text,
   bat_brand text,
   bat_model text,

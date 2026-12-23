@@ -36,6 +36,7 @@ const FIELDS: &[&str] = &[
     "mc_chassis_no",
     "mc_motor_no",
     "mc_motor_power_w",
+    "nfc_uid",
     "mc_notes",
     "bat_brand",
     "bat_model",
@@ -65,7 +66,7 @@ SELECT i.id, i.invoice_no, i.sale_date, i.amount, i.amount_usd, i.exchange_rate,
        i.status, i.void_reason, i.notes,
        i.sync_state, i.created_at, i.updated_at, i.customer_id, i.current_owner_id, i.seller_id,
        i.mc_brand, i.mc_model, i.mc_color, i.mc_chassis_no, i.mc_motor_no,
-       i.mc_motor_power_w, i.mc_notes,
+       i.mc_motor_power_w, i.nfc_uid, i.mc_notes,
        i.bat_brand, i.bat_model, i.bat_serial, i.bat_chemistry, i.bat_voltage, i.bat_capacity_ah,
        i.bat_count, i.bat_warranty_months, i.bat_warranty_end, i.bat_notes,
        i.free_service_months, i.free_service_visits, i.free_service_end,
@@ -321,16 +322,26 @@ pub fn lookup(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     }
     let now = today();
     let upper = needle.to_uppercase();
+    // A card reader types the uid with whatever separators its firmware uses,
+    // and the clerk scans into the same box they would type a plate or a
+    // telephone number into. Stripping those here lets one box serve both
+    // without the shop having to know which kind of thing they just scanned.
+    let card = normalize_card_uid(&needle);
     let sql = format!(
         "{SELECT_SQL} WHERE i.deleted = 0 AND (
-            upper(coalesce(i.mc_chassis_no,'')) = ?2
+            upper(coalesce(i.nfc_uid,'')) = ?4
+            OR upper(coalesce(i.mc_chassis_no,'')) = ?2
             OR upper(coalesce(i.mc_motor_no,'')) = ?2 OR upper(coalesce(i.bat_serial,'')) = ?2
             OR upper(i.invoice_no) = ?2
             OR o.phone = ?3 OR o.phone2 = ?3 OR upper(coalesce(o.national_id,'')) = ?2
             OR b.phone = ?3 OR upper(coalesce(b.national_id,'')) = ?2)
          ORDER BY i.sale_date DESC LIMIT 20"
     );
-    let mut rows = db::query_json(conn, &sql, &[now.clone().into(), upper.into(), needle.into()], None)?;
+    // An empty card form would match every factor that has no card at all, so
+    // it is replaced by a string no uid can equal.
+    let card_param = if card.is_empty() { "\u{0}".to_string() } else { card };
+    let mut rows =
+        db::query_json(conn, &sql, &[now.clone().into(), upper.into(), needle.into(), card_param.into()], None)?;
     for r in rows.iter_mut() {
         add_free_state(r, &now);
     }
@@ -382,6 +393,26 @@ fn apply_windows(m: &mut Map<String, Value>, sale_date: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// A card uid as it comes off a reader, reduced to one spelling.
+///
+/// The same card is `04 A2 2B 9C`, `04:a2:2b:9c` or `04A22B9C` depending on
+/// the reader, the firmware and whether a person retyped it. All of those are
+/// the same card and must find the same factor, so separators go and case is
+/// settled here, once, before anything is stored or searched.
+pub fn normalize_card_uid(raw: &str) -> String {
+    raw.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase()
+}
+
+fn normalize_card_field(m: &mut Map<String, Value>) {
+    if let Some(Value::String(s)) = m.get("nfc_uid") {
+        let uid = normalize_card_uid(s);
+        // Cleared on purpose -- a card that was lost or moved to another
+        // machine -- is stored as nothing, not as an empty string, so the
+        // uniqueness check and the counter search both skip it.
+        m.insert("nfc_uid".into(), if uid.is_empty() { Value::Null } else { json!(uid) });
+    }
+}
+
 fn upper_identifiers(m: &mut Map<String, Value>) {
     for f in UPPER_FIELDS {
         if let Some(Value::String(s)) = m.get(*f) {
@@ -403,6 +434,26 @@ fn chassis_taken(conn: &Connection, chassis: &str, except_id: Option<&str>) -> A
     Ok(n > 0)
 }
 
+/// A card hanging on one motorcycle cannot also hang on another.
+///
+/// Checked here rather than left to the unique index, because the shop needs
+/// to be told which factor already holds the card while the card is still in
+/// their hand -- not after a sync rejects the row that evening.
+fn card_taken(conn: &Connection, uid: &str, except_id: Option<&str>) -> ApiResult<Option<String>> {
+    db::query_json(
+        conn,
+        "SELECT invoice_no FROM invoices WHERE upper(coalesce(nfc_uid,'')) = ?1
+         AND deleted = 0 AND status = 'completed' AND id <> coalesce(?2, '') LIMIT 1",
+        &[uid.to_uppercase().into(), except_id.map(|s| s.to_string()).into()],
+        None,
+    )
+    .map(|rows| rows.first().and_then(|r| r["invoice_no"].as_str().map(str::to_string)))
+}
+
+fn card_error(invoice_no: &str) -> ApiError {
+    ApiError::validation("nfc_uid", format!("این کارت قبلاً به فاکتور {invoice_no} داده شده است"))
+}
+
 fn setting_i64(conn: &Connection, key: &str, fallback: i64) -> i64 {
     settings::get_setting(conn, key)
         .ok()
@@ -417,7 +468,13 @@ pub fn create(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     let mut m = pick(&input, FIELDS);
     normalize_fields(&mut m, &[]);
     upper_identifiers(&mut m);
+    normalize_card_field(&mut m);
 
+    if let Some(uid) = m.get("nfc_uid").and_then(Value::as_str) {
+        if let Some(other) = card_taken(conn, uid, None)? {
+            return Err(card_error(&other));
+        }
+    }
     if let Some(chassis) = m.get("mc_chassis_no").and_then(Value::as_str) {
         if chassis_taken(conn, chassis, None)? {
             return Err(ApiError::validation(
@@ -505,6 +562,12 @@ pub fn update(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     let mut m = pick(&input, FIELDS);
     normalize_fields(&mut m, &[]);
     upper_identifiers(&mut m);
+    normalize_card_field(&mut m);
+    if let Some(uid) = m.get("nfc_uid").and_then(Value::as_str) {
+        if let Some(other) = card_taken(conn, uid, Some(&id))? {
+            return Err(card_error(&other));
+        }
+    }
     if let Some(chassis) = m.get("mc_chassis_no").and_then(Value::as_str) {
         if chassis_taken(conn, chassis, Some(&id))? {
             return Err(ApiError::validation(

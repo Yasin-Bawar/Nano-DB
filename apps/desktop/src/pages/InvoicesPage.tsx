@@ -296,13 +296,22 @@ function CounterLookup() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const run = async () => {
-    if (!q.trim()) return;
+  const run = async (term?: string) => {
+    const needle = (term ?? q).trim();
+    if (!needle) return;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      const out = await rpc<{ rows: Invoice[] }>("invoices.lookup", { q });
+      const out = await rpc<{ rows: Invoice[] }>("invoices.lookup", { q: needle });
+      // One factor and one only: open it. A card is scanned to see this
+      // machine's warranty and tune-ups, and stopping at a list of one to be
+      // clicked is a step that exists only because it was easier to write.
+      // Two or more is a real choice, and stays a choice.
+      if (out.rows.length === 1) {
+        nav(`/invoices/${out.rows[0].id}`);
+        return;
+      }
       setResult(out.rows);
     } catch (e: any) {
       setError(e?.message ?? "استعلام ناموفق بود");
@@ -320,15 +329,23 @@ function CounterLookup() {
       }
     >
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="شماره شاسی، شماره موتور، سریال باتری، شماره فاکتور یا تماس مشتری" className="min-w-80 flex-1">
+        <Field
+          label="کارت NFC، شماره شاسی، شماره موتور، سریال باتری، شماره فاکتور یا تماس مشتری"
+          hint="کارت مشتری را روی ریدر بگذارید — فاکتورش خودش باز می‌شود."
+          className="min-w-80 flex-1"
+        >
           <Input
             value={q}
+            // The cursor sits here when the page opens, so a clerk can scan a
+            // card the moment the customer reaches the counter without
+            // clicking anything first.
+            autoFocus
             className="ltr text-left"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && run()}
           />
         </Field>
-        <Button variant="primary" loading={busy} onClick={run}>
+        <Button variant="primary" loading={busy} onClick={() => run()}>
           استعلام
         </Button>
       </div>

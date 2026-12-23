@@ -537,3 +537,64 @@ fn invoice_list_filters() {
     assert_eq!(all["total"], json!(2));
     assert_eq!(all["amount_sum"], json!(20_000));
 }
+
+// ------------------------------------------------------ the card on the bike
+
+/// A card is scanned at the counter and the machine's factor comes up.
+///
+/// The reader is a keyboard: it types the uid and presses Enter. Which spelling
+/// it types is the firmware's business -- `04 A2 2B 9C`, `04:a2:2b:9c`,
+/// `04a22b9c` -- and a clerk reading one off the back of a card adds their own
+/// spacing. Every one of them is the same card and must find the same factor.
+#[test]
+fn a_scanned_card_finds_its_factor() {
+    let app = common::TestApp::new();
+    let invoice = app.invoice("CARD-1", 90_000);
+    let id = invoice["invoice"]["id"].as_str().unwrap().to_string();
+
+    app.call("invoices.update", json!({ "row": { "id": id, "nfc_uid": "04:a2:2b:9c" } }));
+
+    // Stored in one spelling, whatever was typed.
+    let got = app.call("invoices.get", json!({ "id": id }));
+    assert_eq!(got["invoice"]["nfc_uid"], json!("04A22B9C"));
+
+    for typed in ["04A22B9C", "04a22b9c", "04 A2 2B 9C", "04-a2-2b-9c"] {
+        let rows = app.call("invoices.lookup", json!({ "q": typed }));
+        let rows = rows["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "`{typed}` should find exactly one factor");
+        assert_eq!(rows[0]["id"], json!(id), "`{typed}` found the wrong factor");
+    }
+}
+
+/// One card hangs on one motorcycle. Giving it to a second machine is refused
+/// while the card is still in the shop's hand, naming the factor that has it --
+/// not hours later when a sync rejects the row.
+#[test]
+fn a_card_cannot_hang_on_two_motorcycles() {
+    let app = common::TestApp::new();
+    let first = app.invoice("CARD-2", 80_000);
+    let first_no = first["invoice"]["invoice_no"].as_str().unwrap().to_string();
+    app.call("invoices.update", json!({ "row": { "id": first["invoice"]["id"], "nfc_uid": "AABBCCDD" } }));
+
+    let second = app.invoice("CARD-3", 85_000);
+    let err = app
+        .call_as(&app.admin, "invoices.update", json!({ "row": { "id": second["invoice"]["id"], "nfc_uid": "aa:bb:cc:dd" } }))
+        .unwrap_err();
+    assert_eq!(err.code, "VALIDATION");
+    assert!(err.message.contains(&first_no), "the message should name the factor holding the card: {}", err.message);
+
+    // A card taken off a lost machine frees it for the next one.
+    app.call("invoices.update", json!({ "row": { "id": first["invoice"]["id"], "nfc_uid": "" } }));
+    assert_eq!(app.call("invoices.get", json!({ "id": first["invoice"]["id"] }))["invoice"]["nfc_uid"], json!(null));
+    app.call("invoices.update", json!({ "row": { "id": second["invoice"]["id"], "nfc_uid": "AABBCCDD" } }));
+}
+
+/// A factor with no card must not be found by an empty search, and a card with
+/// nothing but punctuation in it is nothing at all.
+#[test]
+fn a_factor_with_no_card_is_not_found_by_one() {
+    let app = common::TestApp::new();
+    app.invoice("CARD-4", 70_000);
+    let rows = app.call("invoices.lookup", json!({ "q": "---" }));
+    assert_eq!(rows["rows"].as_array().unwrap().len(), 0);
+}

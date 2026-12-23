@@ -198,6 +198,11 @@ pub const ENTITIES: &[EntityDef] = &[
             c("mc_chassis_no", Text),
             c("mc_motor_no", Text),
             c("mc_motor_power_w", Int),
+            // The card tied to the handlebars. Scanned at the counter to pull
+            // this factor up, so what is stored is the card's own uid --
+            // nothing is written to the card, which means a shop can use any
+            // blank card it already has.
+            c("nfc_uid", Text),
             c("mc_notes", Text),
             // The battery sold with it.
             c("bat_brand", Text),

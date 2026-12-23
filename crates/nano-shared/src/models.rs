@@ -350,6 +350,18 @@ pub fn validate_row(entity_name: &str, row: &Value) -> Result<(), ValidationErro
             v.max_len("mc_color", "رنگ موترسایکل", 40)?;
             v.max_len("mc_notes", "یادداشت موترسایکل", 2000)?;
             v.int_range("mc_motor_power_w", "قدرت موتور", 0, 100_000)?;
+            // A card uid as readers hand it over: hex, sometimes a decimal
+            // serial, occasionally letters. Separators and case are stripped
+            // before it ever reaches here, so anything left that is not a
+            // letter or a digit came from a keyboard, not a card.
+            if let Some(uid) = v.str("nfc_uid") {
+                if uid.len() > 64 {
+                    return Err(ValidationError::new("nfc_uid", "شماره کارت بیش از حد طولانی است"));
+                }
+                if !uid.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err(ValidationError::new("nfc_uid", "شماره کارت باید فقط حرف و عدد باشد"));
+                }
+            }
 
             // The battery sold with it.
             v.max_len("bat_brand", "برند باتری", 80)?;

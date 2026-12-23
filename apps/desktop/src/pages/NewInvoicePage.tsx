@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bike, BatteryCharging, CalendarCheck, IdCard, Receipt, Save, ScanLine, User, Wrench } from "lucide-react";
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Textarea } from "../components/ui";
-import { DateInput, MoneyInput, NumberInput, CustomerPicker, type CustomerOption } from "../components/inputs";
+import { DateInput, MoneyInput, NumberInput, CustomerPicker, CardInput, type CustomerOption } from "../components/inputs";
 import { FingerprintSlot, MediaCapture, type MediaValue } from "../components/MediaCapture";
 import { useToast } from "../components/Toast";
 import { ApiError, rpc } from "../lib/api";
@@ -25,6 +25,7 @@ const INVOICE_KEYS = [
   "mc_chassis_no",
   "mc_motor_no",
   "mc_motor_power_w",
+  "nfc_uid",
   "mc_notes",
   "bat_brand",
   "bat_model",
@@ -296,7 +297,14 @@ export default function NewInvoicePage() {
           <Field label="قدرت موتور (وات)" required error={fe("mc_motor_power_w")}>
             <NumberInput value={f.mc_motor_power_w} min={0} onChange={(v) => set("mc_motor_power_w", v)} />
           </Field>
-          <Field label="یادداشت موترسایکل" error={fe("mc_notes")} className="md:col-span-3">
+          <Field
+            label="شماره کارت NFC"
+            hint="کارت را روی ریدر بگذارید تا شماره‌اش خودش نوشته شود، یا شماره را تایپ کنید. اختیاری است."
+            error={fe("nfc_uid")}
+          >
+            <CardInput value={f.nfc_uid ?? ""} onChange={(v) => set("nfc_uid", v)} placeholder="کارت را اسکن کنید" />
+          </Field>
+          <Field label="یادداشت موترسایکل" error={fe("mc_notes")} className="md:col-span-2">
             <Textarea value={f.mc_notes ?? ""} onChange={(e) => set("mc_notes", e.target.value)} />
           </Field>
         </div>

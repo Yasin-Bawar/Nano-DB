@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Search, X, CreditCard } from "lucide-react";
 import { DARI_MONTHS, jalaliMonthLength } from "../lib/jalali";
 import { enDigits, faDigits, formatNumber, isoToJalali, jalaliToIso, parseAmount, todayIso } from "../lib/format";
 import { Input, Select, cx } from "./ui";
 import { rpc } from "../lib/api";
 import { useDebounced } from "../lib/hooks";
+import { normalizeCardUid } from "../lib/card";
 
 /** Search box; Ctrl+F focuses the first one on the page. */
 export function SearchInput({ value, onChange, placeholder = "جستجو...", autoFocus }: { value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean }) {
@@ -637,6 +638,50 @@ export function ModelInput({
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * A field a card reader can type into.
+ *
+ * The reader behaves as a keyboard: it types the uid and presses Enter. That
+ * means no driver, no permission prompt and no device code — but it also means
+ * the field must tolerate whatever spelling the firmware uses, and must not
+ * submit the form when Enter arrives. Both are handled here so no caller has to
+ * remember.
+ */
+export function CardInput({
+  value,
+  onChange,
+  onScan,
+  autoFocus,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onScan?: (v: string) => void;
+  autoFocus?: boolean;
+  placeholder?: string;
+}) {
+  return (
+    <div className="relative">
+      <CreditCard className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+      <Input
+        value={value}
+        autoFocus={autoFocus}
+        placeholder={placeholder}
+        className="ltr text-left uppercase ps-9"
+        onChange={(e) => onChange(normalizeCardUid(e.target.value))}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          // A reader's Enter is the end of a uid, not a request to save the
+          // factor. Without this the first card scanned would submit a
+          // half-filled form.
+          e.preventDefault();
+          onScan?.(normalizeCardUid(e.currentTarget.value));
+        }}
+      />
     </div>
   );
 }

@@ -153,6 +153,9 @@ CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(sale_date);
 CREATE INDEX IF NOT EXISTS idx_invoices_chassis ON invoices(mc_chassis_no);
 CREATE INDEX IF NOT EXISTS idx_invoices_motor ON invoices(mc_motor_no);
 CREATE INDEX IF NOT EXISTS idx_invoices_bat_serial ON invoices(bat_serial);
+-- The counter scans a card and waits, so this one is on the path a person
+-- stands in front of.
+CREATE INDEX IF NOT EXISTS idx_invoices_nfc ON invoices(nfc_uid);
 CREATE INDEX IF NOT EXISTS idx_transfers_invoice ON ownership_transfers(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_transfers_to ON ownership_transfers(to_customer_id);
 CREATE INDEX IF NOT EXISTS idx_visits_invoice ON free_service_visits(invoice_id);
