@@ -12,6 +12,7 @@ pub const MIGRATIONS: &[(i32, &str)] = &[
     (5, include_str!("../migrations/005_repairs.sql")),
     (6, include_str!("../migrations/006_lock_down_public_schema.sql")),
     (7, include_str!("../migrations/007_shared_customers.sql")),
+    (8, include_str!("../migrations/008_nfc_card.sql")),
 ];
 
 /// How the database certificate is checked.
