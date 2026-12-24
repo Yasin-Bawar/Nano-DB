@@ -114,8 +114,12 @@ pub const ATTACHMENT_MIMES: &[&str] = &["image/jpeg", "image/png"];
 /// `warehouse` belongs to NANO Parts Manager. Each application's PostgreSQL
 /// `users.role` check constraint narrows this list to the roles that make sense
 /// there, so a warehouse account pushed at the sales server is refused.
-pub const ROLES: &[&str] =
-    &["admin", "sales", "technician", "warehouse", "battery_tech", "motorcycle_tech", "counter"];
+/// Built from `Role::ALL` rather than typed out again: the two lists had
+/// already drifted, and a user holding a role the program offered was being
+/// refused by the very check meant to catch nonsense.
+pub fn roles() -> Vec<&'static str> {
+    crate::permissions::Role::ALL.iter().map(|r| r.as_str()).collect()
+}
 pub const REPAIR_KINDS: &[&str] = &["battery", "motorcycle"];
 /// `received` → `in_progress` → `fixed` (or `not_fixable`) → `delivered`.
 pub const REPAIR_STATUSES: &[&str] = &["received", "in_progress", "fixed", "not_fixable", "delivered"];
@@ -286,7 +290,7 @@ pub fn validate_row(entity_name: &str, row: &Value) -> Result<(), ValidationErro
                 ));
             }
             v.required("full_name", "نام کامل", 120)?;
-            v.one_of("role", "نقش", ROLES)?;
+            v.one_of("role", "نقش", &roles())?;
             v.required("password_hash", "رمز عبور", 512)?;
             if !v.str("password_hash").unwrap_or_default().starts_with("$argon2") {
                 return Err(ValidationError::new("password_hash", "رمز عبور باید هش شده باشد"));

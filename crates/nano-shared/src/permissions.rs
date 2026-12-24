@@ -254,6 +254,21 @@ pub enum Role {
 }
 
 impl Role {
+    /// Every role there is. `models::ROLES` is built from this, so a role
+    /// added to the enum cannot be missing from what the database accepts --
+    /// which is how `owner` came to exist in the program while a user holding
+    /// it was refused on the way in.
+    pub const ALL: &'static [Role] = &[
+        Role::Admin,
+        Role::Owner,
+        Role::Sales,
+        Role::Technician,
+        Role::Warehouse,
+        Role::BatteryTech,
+        Role::MotorcycleTech,
+        Role::Counter,
+    ];
+
     pub fn parse(s: &str) -> Option<Role> {
         match s {
             "admin" => Some(Role::Admin),
@@ -532,6 +547,24 @@ mod tests {
             assert_eq!(Permission::parse(p.as_str()), Some(*p));
             let json = serde_json::to_string(p).unwrap();
             assert_eq!(json, format!("\"{}\"", p.as_str()));
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn every_role_is_listed_named_and_parses_back() {
+        for r in Role::ALL {
+            assert_eq!(Role::parse(r.as_str()), Some(*r), "`{}` does not parse back", r.as_str());
+        }
+        // Nothing missing from ALL: every name the parser accepts is in it.
+        for name in ["admin", "owner", "sales", "technician", "warehouse", "battery_tech", "motorcycle_tech", "counter"] {
+            let role = Role::parse(name).unwrap_or_else(|| panic!("`{name}` is not a role"));
+            assert!(Role::ALL.contains(&role), "`{name}` is missing from Role::ALL");
         }
     }
 }
