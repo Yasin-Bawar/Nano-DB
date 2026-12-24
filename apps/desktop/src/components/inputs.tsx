@@ -6,6 +6,7 @@ import { Input, Select, cx } from "./ui";
 import { rpc } from "../lib/api";
 import { useDebounced } from "../lib/hooks";
 import { normalizeCardUid } from "../lib/card";
+import { useCardReader } from "../lib/nfc";
 
 /** Search box; Ctrl+F focuses the first one on the page. */
 export function SearchInput({ value, onChange, placeholder = "جستجو...", autoFocus }: { value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean }) {
@@ -664,6 +665,12 @@ export function CardInput({
   autoFocus?: boolean;
   placeholder?: string;
 }) {
+  // A reader that does not type is read directly instead. Whichever kind the
+  // shop owns, putting a card down fills this field.
+  useCardReader((uid) => {
+    onChange(uid);
+    onScan?.(uid);
+  });
   return (
     <div className="relative">
       <CreditCard className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />

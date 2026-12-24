@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Archive, Download, FolderOpen, KeyRound, RotateCcw, Save, ShieldCheck } from "lucide-react";
+import { Archive, CreditCard, Download, FolderOpen, KeyRound, RotateCcw, Save, ShieldCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { ApiError, isTauri, rpc } from "../lib/api";
 import { useRpc } from "../lib/hooks";
@@ -12,7 +12,7 @@ import { useToast } from "../components/Toast";
 import { Badge, Button, Card, ErrorBox, Field, Input, InfoRow, PageHeader, Tabs, Textarea } from "../components/ui";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 
-type Tab = "store" | "security" | "backup" | "updates";
+type Tab = "store" | "security" | "backup" | "reader" | "updates";
 
 function StoreSettings() {
   const toast = useToast();
@@ -59,6 +59,107 @@ function StoreSettings() {
         <Field label="متن پایین برگه تحویل" hint="روی برگه‌ای که کارگر فروشگاه هنگام تحویل جنس امضا می‌کند چاپ می‌شود" className="md:col-span-2"><Textarea value={v.dispatch_note_footer ?? ""} onChange={(e) => set("dispatch_note_footer", e.target.value)} disabled={!editable} /></Field>
       </div>
       {editable && <Button className="mt-4" variant="primary" icon={<Save className="size-4" />} loading={busy} onClick={save}>ذخیره</Button>}
+    </Card>
+  );
+}
+
+/**
+ * Which card reader this computer uses.
+ *
+ * Only readers that speak PC/SC appear here. One that pretends to be a
+ * keyboard never will, and does not need to: it types the card's number into
+ * whatever field has the cursor, with nothing to choose and nothing to set.
+ * An empty list therefore means one of two quite different things, and the
+ * words below have to cover both without sending a shopkeeper to look for a
+ * fault that may not exist.
+ */
+function ReaderSettings() {
+  const toast = useToast();
+  const { data } = useRpc<Record<string, string>>("settings.get");
+  const [readers, setReaders] = useState<string[] | null>(null);
+  const [chosen, setChosen] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => { if (data) setChosen(data.nfc_reader ?? ""); }, [data]);
+
+  const refresh = async () => {
+    setErr(null);
+    try {
+      const out = await rpc<{ readers: string[] }>("nfc.readers");
+      setReaders(out.readers);
+    } catch (e: any) {
+      setErr(e.message);
+      setReaders([]);
+    }
+  };
+  useEffect(() => { void refresh(); }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await rpc("settings.save", { values: { nfc_reader: chosen } });
+      toast.success("کارت‌خوان ذخیره شد");
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Reading a card is the only honest test. A reader can be listed, chosen and
+  // saved and still be the wrong one, or face down, or have no card on it.
+  const test = async () => {
+    setTesting(true);
+    setErr(null);
+    try {
+      const out = await rpc<{ uid: string | null }>("nfc.read");
+      if (out.uid) toast.success(`کارت خوانده شد: ${out.uid}`);
+      else toast.info("کارتی روی کارت‌خوان نیست. کارت را بگذارید و دوباره امتحان کنید.");
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <Card title={<span className="flex items-center gap-2"><CreditCard className="size-5 text-brand-600" />کارت‌خوان NFC</span>}>
+      <p className="mb-4 text-sm leading-7 text-slate-600">
+        بعضی کارت‌خوان‌ها خودشان شماره کارت را مثل کیبورد تایپ می‌کنند؛ آن‌ها در این فهرست نمی‌آیند و به تنظیم هم ضرورت ندارند.
+        اگر کارت‌خوان شما تایپ نمی‌کند، باید از این فهرست انتخاب شود.
+      </p>
+      <ErrorBox message={err} />
+      {readers === null ? (
+        <p className="text-sm text-slate-500">در حال جستجوی کارت‌خوان‌ها…</p>
+      ) : readers.length === 0 ? (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm leading-7 text-amber-800">
+          هیچ کارت‌خوانی پیدا نشد. اگر کارت‌خوان وصل است و در نوت‌پد شماره را تایپ می‌کند، همه‌چیز درست است و اینجا کاری ندارید.
+          در غیر آن، کارت‌خوان را به سوکت دیگر وصل کنید و «جستجوی دوباره» را بزنید.
+        </p>
+      ) : (
+        <Field label="کارت‌خوان این کمپیوتر" hint="اگر یک کارت‌خوان بیشتر ندارید، همین یکی خودکار استفاده می‌شود.">
+          <select
+            value={chosen}
+            onChange={(e) => setChosen(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          >
+            <option value="">— خودکار —</option>
+            {readers.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </Field>
+      )}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="secondary" icon={<RotateCcw className="size-4" />} onClick={refresh}>جستجوی دوباره</Button>
+        {readers !== null && readers.length > 0 && (
+          <>
+            <Button variant="primary" icon={<Save className="size-4" />} loading={busy} onClick={save}>ذخیره</Button>
+            <Button variant="secondary" loading={testing} onClick={test}>آزمایش خواندن کارت</Button>
+          </>
+        )}
+      </div>
     </Card>
   );
 }
@@ -303,6 +404,7 @@ export default function SettingsPage({ onStatusChange }: { onStatusChange: () =>
     { value: "store", label: "فروشگاه" },
     { value: "security", label: "امنیت" },
     ...(can("backup.manage") ? [{ value: "backup" as Tab, label: "پشتیبان و بازیابی" }] : []),
+    { value: "reader", label: "کارت‌خوان" },
     { value: "updates", label: "به‌روزرسانی" },
   ];
   const [tab, setTab] = useState<Tab>("store");
@@ -313,6 +415,7 @@ export default function SettingsPage({ onStatusChange }: { onStatusChange: () =>
       {tab === "store" && <StoreSettings />}
       {tab === "security" && <SecuritySettings />}
       {tab === "backup" && <BackupSettings onRestored={onStatusChange} />}
+      {tab === "reader" && <ReaderSettings />}
       {tab === "updates" && <UpdateSettings />}
     </div>
   );

@@ -35,6 +35,11 @@ qrcode = { version = "0.15.0", default-features = false, features = ["svg", "std
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+# Card readers, through Windows' own smart-card service. Windows only: it
+# links winscard.dll, which is part of the operating system, so a shop
+# installs nothing. On every other platform `nfc.rs` compiles to a stub, which
+# keeps the Linux test runner free of pcsclite.
+pcsc = "2.9"
 
 [dev-dependencies]
 tempfile = "3"

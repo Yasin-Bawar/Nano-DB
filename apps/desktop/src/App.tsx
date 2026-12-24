@@ -49,6 +49,8 @@ import { RequirePermission } from "./layout/RequirePermission";
 
 export interface AppStatus {
   initialized: boolean;
+  /** Whether this build carries the address of the one shop. */
+  online_built_in?: boolean;
   store_name: string;
   version: string;
   device: { id: string; name: string; code: string; registered: boolean; server_url: string | null ; server_built_in?: boolean };
@@ -73,6 +75,9 @@ function Home() {
 function Shell() {
   const { user } = useAuth();
   const [status, setStatus] = useState<AppStatus | null>(null);
+  // Only the very first computer of a shop creates one. Asking for the form
+  // is deliberate, never the default.
+  const [makingStore, setMakingStore] = useState(false);
   const [bootError, setBootError] = useState<{ code: string; message: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -90,8 +95,12 @@ function Shell() {
 
   if (bootError) return <BootErrorPage error={bootError} onRetry={load} />;
   if (!status) return <div className="grid h-full place-items-center"><Spinner label="در حال آماده‌سازی NANO..." /></div>;
-  if (!status.initialized) return <SetupPage onDone={load} />;
-  if (!user) return <LoginPage status={status} />;
+  // There is one shop, so a computer that knows where it is has nothing to
+  // decide: it signs in, and signing in is also how it joins. The setup form
+  // is for the computer that creates the shop in the first place, and for a
+  // development build that carries no address.
+  if ((!status.initialized && !status.online_built_in) || makingStore) return <SetupPage onDone={load} />;
+  if (!user) return <LoginPage status={status} onJoined={load} onNewStore={() => setMakingStore(true)} />;
 
   return (
     <Routes>

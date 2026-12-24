@@ -414,7 +414,7 @@ fn the_first_computer_connects_itself() {
 
     let status = app.call("sync.status", json!({}));
     assert_eq!(status["device"]["registered"], json!(true));
-    assert_eq!(status["device"]["code"], json!("D07"), "the code the database gave it");
+    assert_eq!(status["device"]["code"], json!("D01"), "the first computer keeps the first code");
 
     // And it stays connected rather than registering again on every tick.
     assert!(!app.api.connect_online("postgresql://nano@example.test:5432/nano").unwrap());
@@ -451,4 +451,62 @@ fn a_database_that_already_holds_a_shop_still_wants_a_password() {
     let err = app.api.connect_online("postgresql://nano@example.test:5432/nano").unwrap_err();
     assert_eq!(err.code, "BAD_REQUEST");
     assert_eq!(app.call("sync.status", json!({}))["device"]["registered"], json!(false));
+}
+
+// ------------------------------------------------------------- one shop only
+
+/// Three computers, each set up on its own, become one shop.
+///
+/// Every one of them called itself `D01` and started its invoice numbers at
+/// one, because each believed it was the whole shop. Bringing them together
+/// used to be impossible: the second computer asked to keep `D01`, the
+/// database said that code was taken, and registration was refused -- leaving
+/// a shop with three sets of books and no way to join them.
+///
+/// A taken code is now simply replaced. What the computer already wrote keeps
+/// the numbers that were printed on paper and handed to customers; what it
+/// writes from now on carries the new code.
+#[test]
+fn a_computer_that_kept_its_own_books_joins_the_shop() {
+    let app = merged();
+    app.invoice("OWNBOOKS-1", 120_000);
+
+    // The database already holds another computer's shop, and that computer
+    // took D01 first.
+    *app.server.taken_codes.lock().unwrap() = vec!["D01".into()];
+
+    let before = app.call("sync.status", json!({}))["device"]["registered"].clone();
+    assert_eq!(before, json!(false));
+
+    app.call("setup.join_with_login", json!({ "username": "admin", "password": "Secret123!", "server_url": "postgresql://nano@example.test:5432/nano" }));
+
+    let status = app.call("sync.status", json!({}));
+    assert_eq!(status["device"]["registered"], json!(true));
+    assert_ne!(status["device"]["code"], json!("D01"), "it must not keep a code another computer holds");
+
+    // And its own work went up rather than being left behind.
+    let pushed = app.server.pushes.lock().unwrap();
+    let entities: Vec<&str> =
+        pushed.iter().flat_map(|r| r.groups.iter()).flat_map(|g| g.changes.iter()).map(|c| c.entity.as_str()).collect();
+    assert!(entities.contains(&"invoices"), "the invoices it wrote alone must reach the database");
+    assert!(entities.contains(&"users"), "and so must the users who wrote them");
+}
+
+/// The invoice numbers already on paper are left exactly as they are.
+///
+/// A customer holds a printed factor. Renumbering it to make a database tidy
+/// would break the only link between the paper in their hand and the record,
+/// so two factors from two computers may carry the same number, and a search
+/// returns both -- which is what actually happened.
+#[test]
+fn joining_does_not_renumber_what_was_already_printed() {
+    let app = merged();
+    let invoice = app.invoice("OWNBOOKS-2", 95_000);
+    let number = invoice["invoice"]["invoice_no"].as_str().unwrap().to_string();
+
+    *app.server.taken_codes.lock().unwrap() = vec!["D01".into()];
+    app.call("setup.join_with_login", json!({ "username": "admin", "password": "Secret123!", "server_url": "postgresql://nano@example.test:5432/nano" }));
+
+    let after = app.call("invoices.get", json!({ "id": invoice["invoice"]["id"] }));
+    assert_eq!(after["invoice"]["invoice_no"], json!(number), "a printed number is a record, not a key");
 }

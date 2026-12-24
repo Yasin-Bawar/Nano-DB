@@ -7,7 +7,10 @@ type Mode = "choose" | "new" | "join";
 
 /** First run: create a new store on this computer or join an existing one. */
 export default function SetupPage({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<Mode>("choose");
+  // Opens on the form rather than on a choice. Joining an existing shop is
+  // what signing in does now, so the only thing left here is creating the one
+  // shop in the first place -- which happens once, ever.
+  const [mode, setMode] = useState<Mode>("new");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [f, setF] = useState({

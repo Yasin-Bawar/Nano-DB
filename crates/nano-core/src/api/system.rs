@@ -61,6 +61,9 @@ pub(super) fn users_exist(conn: &Connection) -> ApiResult<bool> {
 pub fn app_status(_api: &Api, conn: &Connection) -> ApiResult<Value> {
     Ok(json!({
         "initialized": users_exist(conn)?,
+        // Whether this build knows where the one shop is. A release carries
+        // the address; a development build does not, and still asks for one.
+        "online_built_in": crate::pg::builtin_database_url().is_some(),
         "device": device_info(conn)?,
         "store_name": settings::get_setting(conn, "store_name")?.unwrap_or_else(|| "NANO".into()),
         "version": env!("CARGO_PKG_VERSION"),
@@ -207,6 +210,82 @@ pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> 
     }
     let report = sync_now(api, Some(ctx));
     Ok(json!({ "ok": true, "sync": report.ok() }))
+}
+
+/// Bring this computer into the one shop, using the credentials typed on the
+/// login page.
+///
+/// There is one shop. Every computer holds the same customers, the same
+/// invoices and the same users, and a person who may log in at the counter may
+/// log in at the desk behind it. Getting there from three computers that were
+/// each set up on their own, each believing it was the whole shop, is this
+/// function's job.
+///
+/// It is deliberately not a separate screen. A shop was being asked, on first
+/// run, whether this was a new shop or another computer of an existing one --
+/// a question with one right answer that only the person who installed the
+/// program could get wrong, and getting it wrong produced a second shop that
+/// had to be merged by hand. The login page asks for an administrator's name
+/// and password, which is exactly what joining needs, so joining happens
+/// there and the question is never put.
+///
+/// What it does, in one go:
+///
+/// * registers this computer against the online database with those
+///   credentials, which is what proves it may have the shop's data;
+/// * pushes everything this computer has written -- every invoice, customer
+///   and user it holds, back to the first one, because nothing is ever
+///   dropped from the outbox until the database has it;
+/// * pulls everything the other computers have written.
+///
+/// Afterwards all three hold the same shop, and the user who typed the
+/// password can log in on any of them.
+pub fn join_with_login(api: &Api, params: Value) -> ApiResult<Value> {
+    #[derive(Deserialize)]
+    struct A {
+        username: String,
+        password: String,
+        #[serde(default)]
+        server_url: String,
+    }
+    let a: A = p(params)?;
+    let Some(url) = online_url(Some(a.server_url.clone()).filter(|s| !s.trim().is_empty())) else {
+        return Err(ApiError::validation("server_url", "آدرس پایگاه داده آنلاین معلوم نیست"));
+    };
+
+    let (registered, name, code, has_documents) = {
+        let conn = api.conn.lock().unwrap();
+        let (registered, name, code): (i64, String, String) =
+            conn.query_row("SELECT registered, name, code FROM device", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        (registered == 1, name, code, db::scalar_i64(&conn, "SELECT count(*) FROM counters", &[])? > 0)
+    };
+    if !registered {
+        do_register(
+            api,
+            &url,
+            RegisterRequest {
+                device_name: name,
+                device_id: api.device_id.clone(),
+                bootstrap_token: None,
+                admin_username: Some(a.username.trim().to_lowercase()),
+                admin_password: Some(a.password),
+                // Keep this computer's own code if the shop has not given it
+                // to another; otherwise the database hands out a free one and
+                // the numbers issued from here stop colliding.
+                requested_code: has_documents.then_some(code),
+            },
+        )?;
+    }
+
+    // Both directions, and this computer's own work goes first: a computer
+    // that has been writing invoices on its own for weeks must not have them
+    // buried under what it pulls down.
+    let report = sync_now(api, None)?;
+    let conn = api.conn.lock().unwrap();
+    if !users_exist(&conn)? {
+        return Err(ApiError::business("اطلاعات کاربران از سرور دریافت نشد. لطفاً دوباره تلاش کنید."));
+    }
+    Ok(json!({ "ok": true, "sync": report }))
 }
 
 /// Connect this computer to the online database without being asked to.

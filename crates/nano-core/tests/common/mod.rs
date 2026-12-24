@@ -19,6 +19,10 @@ pub struct FakeServer {
     /// Set to refuse registration, the way a database that already holds a
     /// shop refuses one that brings no administrator's password.
     pub register_error: Mutex<Option<String>>,
+    /// Device codes another computer already holds, so a joining computer has
+    /// to be given a different one -- which is every computer but the first,
+    /// when each was set up believing it was the whole shop.
+    pub taken_codes: Mutex<Vec<String>>,
     /// Server copies returned for conflicts/rejections, by row id.
     pub server_copies: Mutex<std::collections::HashMap<String, Value>>,
 }
@@ -37,7 +41,22 @@ impl Transport for FakeTransport {
         if let Some(msg) = self.0.register_error.lock().unwrap().clone() {
             return Err(ApiError::bad_request(msg));
         }
-        Ok(RegisterResponse { device_id: req.device_id.clone(), device_code: "D07".into(), device_token: "tok".into(), server_empty: true })
+        // Mirrors `pg::register`: a requested code is kept when free, and
+        // quietly replaced when another computer holds it.
+        let taken = self.0.taken_codes.lock().unwrap().clone();
+        let code = match &req.requested_code {
+            Some(c) if !taken.contains(c) => c.clone(),
+            _ => (1..)
+                .map(|n| format!("D{n:02}"))
+                .find(|c| !taken.contains(c) && req.requested_code.as_deref() != Some(c.as_str()))
+                .expect("a free code"),
+        };
+        Ok(RegisterResponse {
+            device_id: req.device_id.clone(),
+            device_code: code,
+            device_token: "tok".into(),
+            server_empty: taken.is_empty(),
+        })
     }
     fn push(&self, req: &PushRequest) -> ApiResult<PushResponse> {
         self.0.pushes.lock().unwrap().push(req.clone());

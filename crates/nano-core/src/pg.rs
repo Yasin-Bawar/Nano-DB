@@ -298,25 +298,33 @@ fn register(client: &mut Client, req: &RegisterRequest) -> ApiResult<RegisterRes
     let existing = tx.query_opt("SELECT code FROM devices WHERE id = $1", &[&device_id]).map_err(db_err)?;
     let code = match (&existing, &req.requested_code) {
         (Some(r), _) => r.get::<_, String>(0),
+        // A computer that has already written invoices asks to keep its code,
+        // so the numbers it issues next carry on from the ones it issued
+        // before. When that code is free it keeps it.
+        //
+        // When it is not -- which is every computer but the first, if each was
+        // set up on its own and they all became `D01` -- it is given a free
+        // one instead of being turned away. Refusing was right while each
+        // computer was its own shop: two computers answering to `D01` would
+        // have issued the same invoice numbers forever. It is wrong when they
+        // are being brought together, because it leaves the shop with no way
+        // in at all.
+        //
+        // Invoice numbers already printed on paper are not touched: they are
+        // a record of what was handed to a customer, not a key. Numbers issued
+        // from here carry the new code and stop colliding. Numbers issued
+        // before the merge may repeat, and are left to -- a search by invoice
+        // number returns both, which is the truth of what happened.
         (None, Some(code)) => {
             if code.len() > 8 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
                 return Err(ApiError::bad_request("کد دستگاه نامعتبر است"));
             }
-            if tx.query_opt("SELECT 1 FROM devices WHERE code = $1", &[code]).map_err(db_err)?.is_some() {
-                return Err(ApiError::business(format!("کد دستگاه {code} قبلاً به کمپیوتر دیگری داده شده است")));
-            }
-            code.clone()
-        }
-        (None, None) => {
-            let mut n: i64 = tx.query_one("SELECT count(*) FROM devices", &[]).map_err(db_err)?.get(0);
-            loop {
-                n += 1;
-                let candidate = format!("D{n:02}");
-                if tx.query_opt("SELECT 1 FROM devices WHERE code = $1", &[&candidate]).map_err(db_err)?.is_none() {
-                    break candidate;
-                }
+            match tx.query_opt("SELECT 1 FROM devices WHERE code = $1", &[code]).map_err(db_err)?.is_some() {
+                false => code.clone(),
+                true => next_free_code(&mut tx)?,
             }
         }
+        (None, None) => next_free_code(&mut tx)?,
     };
     let token = crate::util::new_token();
     tx.execute(
@@ -334,6 +342,22 @@ fn register(client: &mut Client, req: &RegisterRequest) -> ApiResult<RegisterRes
     .map_err(db_err)?;
     tx.commit().map_err(db_err)?;
     Ok(RegisterResponse { device_id: req.device_id.clone(), device_code: code, device_token: token, server_empty })
+}
+
+/// The next device code nobody holds: D01, D02, and so on.
+///
+/// Counted from how many devices there are rather than from the highest code,
+/// then stepped until one is free -- a shop that removes a computer leaves a
+/// gap, and the gap is worth reusing.
+fn next_free_code(tx: &mut Transaction<'_>) -> ApiResult<String> {
+    let mut n: i64 = tx.query_one("SELECT count(*) FROM devices", &[]).map_err(db_err)?.get(0);
+    loop {
+        n += 1;
+        let candidate = format!("D{n:02}");
+        if tx.query_opt("SELECT 1 FROM devices WHERE code = $1", &[&candidate]).map_err(db_err)?.is_none() {
+            return Ok(candidate);
+        }
+    }
 }
 
 fn verify_admin(tx: &mut Transaction<'_>, username: &str, password: &str) -> ApiResult<uuid::Uuid> {

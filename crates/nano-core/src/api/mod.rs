@@ -293,6 +293,10 @@ impl Api {
         // Methods that perform network I/O manage the database lock themselves.
         match method {
             "setup.join_store" => return system::join_store(self, params),
+            // Here with the other network calls, and before authentication:
+            // nobody is logged in yet, and the credentials in the call are
+            // themselves what the online database checks.
+            "setup.join_with_login" => return system::join_with_login(self, params),
             "device.register" => {
                 let ctx = { let c = self.conn.lock().unwrap(); self.context(&c, token, true)? };
                 return system::register_device(self, &ctx, params);
@@ -335,6 +339,15 @@ impl Api {
             "users.reset_password" => users::reset_password(self, conn, &ctx, params),
             "permissions.catalog" => users::catalog(self.domain),
 
+            // Card readers. Reading a card needs no permission -- it is the
+            // same act as typing a number a customer handed over, and the
+            // counter clerk who may look an invoice up may scan for it.
+            "nfc.readers" => crate::nfc::readers().map(|r| json!({ "readers": r })),
+            "nfc.read" => {
+                ctx.require(nano_shared::Permission::SalesView)?;
+                let chosen = settings::get_setting(conn, "nfc_reader")?.filter(|s| !s.trim().is_empty());
+                crate::nfc::read(chosen.as_deref()).map(|uid| json!({ "uid": uid }))
+            }
             "settings.get" => settings::get_all(conn, self.domain),
             "settings.save" => settings::save(self, conn, &ctx, params),
 

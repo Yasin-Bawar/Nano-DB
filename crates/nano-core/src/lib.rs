@@ -18,6 +18,7 @@ pub mod backup;
 pub mod db;
 pub mod error;
 pub mod keystore;
+pub mod nfc;
 pub mod pg;
 pub mod session;
 pub mod sync;

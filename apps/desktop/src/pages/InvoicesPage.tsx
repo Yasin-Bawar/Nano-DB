@@ -9,6 +9,7 @@ import { useRpc } from "../lib/hooks";
 import { rpc } from "../lib/api";
 import { FREE_SERVICE_STATE, INVOICE_STATUS, SYNC_STATE } from "../lib/labels";
 import { daysUntil, faDigits, formatDate, formatMoney, formatUsd } from "../lib/format";
+import { useCardReader } from "../lib/nfc";
 
 export interface Invoice {
   id: string;
@@ -295,6 +296,14 @@ function CounterLookup() {
   const [result, setResult] = useState<Invoice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // A card put on the reader opens its factor with nobody touching the
+  // keyboard. A reader that types instead lands in the field below and needs
+  // the Enter it sends anyway, so both kinds end in the same place.
+  useCardReader((uid) => {
+    setQ(uid);
+    void run(uid);
+  });
 
   const run = async (term?: string) => {
     const needle = (term ?? q).trim();

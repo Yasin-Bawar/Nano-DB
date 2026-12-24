@@ -30,7 +30,10 @@ fn push_applies_and_marks_synced() {
     register(&app);
     let st = app.call("sync.status", json!({}));
     assert_eq!(st["pending_groups"], json!(0));
-    assert_eq!(st["device"]["code"], json!("D07"));
+    // The first computer on an empty database keeps the first code. It used
+    // to be a fixed "D07" because the fake server answered with one whatever
+    // was asked; it now allocates the way the real one does.
+    assert_eq!(st["device"]["code"], json!("D01"));
     assert_eq!(st["online"], json!(true));
     // All changes made before registration were pushed.
     let pushes = app.server.pushes.lock().unwrap();
