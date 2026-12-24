@@ -311,6 +311,16 @@ pub fn migrate(conn: &Connection, app: Domain) -> ApiResult<()> {
     }
     tx.execute_batch(&indexes)?;
 
+    // `device` is not an entity -- it describes this computer, never the shop
+    // -- so the loop above does not reach it and a column added to it has to
+    // be added here. Asked for first, because SQLite has no
+    // `ADD COLUMN IF NOT EXISTS` and adding one twice is an error.
+    let has_reader: i64 =
+        tx.query_row("SELECT count(*) FROM pragma_table_info('device') WHERE name = 'nfc_reader'", [], |r| r.get(0))?;
+    if has_reader == 0 {
+        tx.execute_batch("ALTER TABLE device ADD COLUMN nfc_reader TEXT;")?;
+    }
+
     // The version is still recorded: it is what stops an older build from
     // opening a database it does not understand, and what `backup::verify`
     // checks. Steps that transform *data* rather than shape belong here.

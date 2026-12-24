@@ -75,20 +75,20 @@ function StoreSettings() {
  */
 function ReaderSettings() {
   const toast = useToast();
-  const { data } = useRpc<Record<string, string>>("settings.get");
   const [readers, setReaders] = useState<string[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
 
-  useEffect(() => { if (data) setChosen(data.nfc_reader ?? ""); }, [data]);
-
   const refresh = async () => {
     setErr(null);
     try {
-      const out = await rpc<{ readers: string[] }>("nfc.readers");
+      // The chosen reader comes back with the list, because it is kept on
+      // this computer's own row rather than among the shop's settings.
+      const out = await rpc<{ readers: string[]; chosen: string }>("nfc.readers");
       setReaders(out.readers);
+      setChosen(out.chosen ?? "");
     } catch (e: any) {
       setErr(e.message);
       setReaders([]);
@@ -100,7 +100,7 @@ function ReaderSettings() {
     setBusy(true);
     setErr(null);
     try {
-      await rpc("settings.save", { values: { nfc_reader: chosen } });
+      await rpc("nfc.choose", { reader: chosen });
       toast.success("کارت‌خوان ذخیره شد");
     } catch (e: any) {
       setErr(e.message);
@@ -140,7 +140,10 @@ function ReaderSettings() {
           در غیر آن، کارت‌خوان را به سوکت دیگر وصل کنید و «جستجوی دوباره» را بزنید.
         </p>
       ) : (
-        <Field label="کارت‌خوان این کمپیوتر" hint="اگر یک کارت‌خوان بیشتر ندارید، همین یکی خودکار استفاده می‌شود.">
+        <Field
+          label="کارت‌خوان این کمپیوتر"
+          hint="این انتخاب فقط برای همین کمپیوتر است و به کمپیوترهای دیگر دکان نمی‌رود. اگر یک کارت‌خوان بیشتر ندارید، همین یکی خودکار استفاده می‌شود."
+        >
           <select
             value={chosen}
             onChange={(e) => setChosen(e.target.value)}

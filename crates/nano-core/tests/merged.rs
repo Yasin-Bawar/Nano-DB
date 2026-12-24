@@ -478,7 +478,7 @@ fn a_computer_that_kept_its_own_books_joins_the_shop() {
     let before = app.call("sync.status", json!({}))["device"]["registered"].clone();
     assert_eq!(before, json!(false));
 
-    app.call("setup.join_with_login", json!({ "username": "admin", "password": "Secret123!", "server_url": "postgresql://nano@example.test:5432/nano" }));
+    app.call("setup.join_with_login", json!({ "username": "admin", "password": "admin1234", "server_url": "postgresql://nano@example.test:5432/nano" }));
 
     let status = app.call("sync.status", json!({}));
     assert_eq!(status["device"]["registered"], json!(true));
@@ -505,8 +505,60 @@ fn joining_does_not_renumber_what_was_already_printed() {
     let number = invoice["invoice"]["invoice_no"].as_str().unwrap().to_string();
 
     *app.server.taken_codes.lock().unwrap() = vec!["D01".into()];
-    app.call("setup.join_with_login", json!({ "username": "admin", "password": "Secret123!", "server_url": "postgresql://nano@example.test:5432/nano" }));
+    app.call("setup.join_with_login", json!({ "username": "admin", "password": "admin1234", "server_url": "postgresql://nano@example.test:5432/nano" }));
 
     let after = app.call("invoices.get", json!({ "id": invoice["invoice"]["id"] }));
     assert_eq!(after["invoice"]["invoice_no"], json!(number), "a printed number is a record, not a key");
+}
+
+/// Merging must not lock the shop out of its own program.
+///
+/// All three computers called their owner `admin`, each with a different
+/// password. Once they are one shop the name is no longer unique, and looking
+/// up a single row returned whichever one SQLite reached first -- so two of
+/// the three owners were told their own password was wrong, on their own
+/// machine, with nothing on screen to say why.
+#[test]
+fn two_people_called_admin_can_both_still_sign_in() {
+    let app = merged();
+
+    // The second computer's owner, arriving with the rest of its shop.
+    app.call(
+        "users.save",
+        json!({ "username": "admin2", "full_name": "مدیر دوم", "role": "admin", "password": "Second123!" }),
+    );
+    // Renamed to collide the way a pull from another computer would: that one
+    // was created on a machine where no `admin` existed to object.
+    {
+        let conn = app.api.conn.lock().unwrap();
+        conn.execute("UPDATE users SET username = 'admin' WHERE username = 'admin2'", []).unwrap();
+    }
+
+    for password in ["admin1234", "Second123!"] {
+        let out = app
+            .api
+            .call(None, "auth.login", json!({ "username": "admin", "password": password }))
+            .unwrap_or_else(|e| panic!("`{password}` was refused: {}", e.message));
+        assert!(out["token"].as_str().is_some_and(|t| !t.is_empty()));
+    }
+
+    // And a wrong password is still a wrong password.
+    let err = app.api.call(None, "auth.login", json!({ "username": "admin", "password": "Nope123!" })).unwrap_err();
+    assert_eq!(err.code, "INVALID_CREDENTIALS");
+}
+
+/// Which card reader is plugged into this computer is a fact about this
+/// computer. The shop's settings are one set that every computer shares, so a
+/// reader kept there would be overwritten by whichever counter chose last.
+#[test]
+fn the_card_reader_choice_stays_on_this_computer() {
+    let app = merged();
+    app.call("nfc.choose", json!({ "reader": "ACS ACR122U 0" }));
+
+    let settings = app.call("settings.get", json!({}));
+    assert!(settings.get("nfc_reader").is_none(), "the reader must not be one of the shop's settings");
+
+    let conn = app.api.conn.lock().unwrap();
+    let stored: Option<String> = conn.query_row("SELECT nfc_reader FROM device", [], |r| r.get(0)).unwrap();
+    assert_eq!(stored.as_deref(), Some("ACS ACR122U 0"));
 }

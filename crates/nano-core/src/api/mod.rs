@@ -342,11 +342,26 @@ impl Api {
             // Card readers. Reading a card needs no permission -- it is the
             // same act as typing a number a customer handed over, and the
             // counter clerk who may look an invoice up may scan for it.
-            "nfc.readers" => crate::nfc::readers().map(|r| json!({ "readers": r })),
+            "nfc.readers" => crate::nfc::readers().map(|r| {
+                let chosen: Option<String> = conn.query_row("SELECT nfc_reader FROM device", [], |r| r.get(0)).unwrap_or(None);
+                json!({ "readers": r, "chosen": chosen.unwrap_or_default() })
+            }),
             "nfc.read" => {
                 ctx.require(nano_shared::Permission::SalesView)?;
-                let chosen = settings::get_setting(conn, "nfc_reader")?.filter(|s| !s.trim().is_empty());
-                crate::nfc::read(chosen.as_deref()).map(|uid| json!({ "uid": uid }))
+                let chosen: Option<String> = conn.query_row("SELECT nfc_reader FROM device", [], |r| r.get(0))?;
+                crate::nfc::read(chosen.as_deref().filter(|s| !s.trim().is_empty()))
+                    .map(|uid| json!({ "uid": uid }))
+            }
+            // On the device row, never in settings: which reader is plugged
+            // into this computer is a fact about this computer. A shop's
+            // settings are one shop-wide set that every computer shares, so a
+            // reader kept there would be overwritten by whichever counter
+            // chose last, and the two would fight forever.
+            "nfc.choose" => {
+                ctx.require(nano_shared::Permission::SettingsManage)?;
+                let name = params.get("reader").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                conn.execute("UPDATE device SET nfc_reader = ?1", [&name])?;
+                Ok(json!({ "ok": true }))
             }
             "settings.get" => settings::get_all(conn, self.domain),
             "settings.save" => settings::save(self, conn, &ctx, params),

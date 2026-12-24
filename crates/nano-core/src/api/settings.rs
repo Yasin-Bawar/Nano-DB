@@ -16,10 +16,6 @@ pub const SHARED_DEFAULTS: &[(&str, &str)] = &[
     ("store_phone", ""),
     ("store_address", ""),
     ("session_timeout_minutes", "15"),
-    // Which card reader this computer uses, by the name Windows gives it.
-    // Empty means "the only one attached", which is every shop with one
-    // reader -- the setting exists for the counter that has two.
-    ("nfc_reader", ""),
     ("currency_label", "افغانی"),
 ];
 

@@ -37,27 +37,44 @@ pub fn login(api: &Api, conn: &Connection, params: Value) -> ApiResult<Value> {
     let a: LoginParams = p(params)?;
     let username = a.username.trim().to_lowercase();
     check_lockout(conn, &username)?;
-    let user = db::query_one(
+    // Every account with this name, not the first one found.
+    //
+    // A username is unique on any one computer -- `users.create` refuses a
+    // repeat -- but it cannot be unique across computers that were set up
+    // separately, and all three of them called their owner `admin`. Once they
+    // are one shop, that single `SELECT` returned whichever of the three
+    // SQLite happened to reach first, and the owner typing their own password
+    // was told it was wrong, on their own machine, with no way to tell why.
+    //
+    // So every matching account is tried and the one whose password fits is
+    // let in. Two people with the same login name is untidy and the shop
+    // should rename one; it must not be the reason nobody can get in.
+    let candidates = db::query_json(
         conn,
         "SELECT id, username, full_name, role, permissions, password_hash, active, must_change_password
-         FROM users WHERE lower(username) = ?1 AND deleted = 0",
+         FROM users WHERE lower(username) = ?1 AND deleted = 0 ORDER BY created_at",
         &[username.clone().into()],
         None,
     )?;
     let fail_ctx = Ctx { user_id: "".into(), username: username.clone(), full_name: "".into(), role: "".into(), permissions: vec![], device_id: api.device_id.clone() };
-    let Some(u) = user else {
+    if candidates.is_empty() {
         // Spend comparable time to avoid revealing which usernames exist.
         let _ = hash_password(&a.password);
         record_failure(conn, &username)?;
         audit_standalone(conn, &fail_ctx, "auth.login_failed", json!({ "username": username, "reason": "unknown_user" }))?;
         return Err(ApiError::new("INVALID_CREDENTIALS", "نام کاربری یا رمز عبور نادرست است"));
-    };
-    if !verify_password(&a.password, u["password_hash"].as_str().unwrap_or_default()) {
+    }
+    let Some(u) = candidates
+        .iter()
+        .find(|c| verify_password(&a.password, c["password_hash"].as_str().unwrap_or_default()))
+        .cloned()
+    else {
         record_failure(conn, &username)?;
-        let ctx = Ctx { user_id: u["id"].as_str().unwrap_or_default().into(), ..fail_ctx };
+        let first = candidates[0]["id"].as_str().unwrap_or_default().to_string();
+        let ctx = Ctx { user_id: first, ..fail_ctx };
         audit_standalone(conn, &ctx, "auth.login_failed", json!({ "username": username, "reason": "bad_password" }))?;
         return Err(ApiError::new("INVALID_CREDENTIALS", "نام کاربری یا رمز عبور نادرست است"));
-    }
+    };
     if u["active"] != json!(true) {
         return Err(ApiError::new("ACCOUNT_DISABLED", "حساب کاربری شما غیرفعال شده است. با مدیر تماس بگیرید."));
     }
