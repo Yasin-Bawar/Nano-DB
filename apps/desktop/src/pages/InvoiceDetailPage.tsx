@@ -159,8 +159,11 @@ export default function InvoiceDetailPage() {
                 <span className="ltr">{inv.mc_motor_no ?? "—"}</span>
               </InfoRow>
               <InfoRow label="قدرت موتور">{inv.mc_motor_power_w ? `${faDigits(inv.mc_motor_power_w)} وات` : "—"}</InfoRow>
-              <InfoRow label="کارت NFC">
+              <InfoRow label="کارت NFC اول">
                 {inv.nfc_uid ? <span className="ltr">{inv.nfc_uid}</span> : <span className="text-slate-400">کارت داده نشده</span>}
+              </InfoRow>
+              <InfoRow label="کارت NFC دوم">
+                {inv.nfc_uid2 ? <span className="ltr">{inv.nfc_uid2}</span> : <span className="text-slate-400">کارت داده نشده</span>}
               </InfoRow>
               {inv.mc_notes && <InfoRow label="یادداشت">{inv.mc_notes}</InfoRow>}
             </div>
@@ -506,6 +509,7 @@ const EDITABLE = [
   "mc_motor_no",
   "mc_motor_power_w",
   "nfc_uid",
+  "nfc_uid2",
   "mc_notes",
   "bat_brand",
   "bat_model",
@@ -604,11 +608,18 @@ function EditModal({
         {text("mc_chassis_no", "شماره شاسی", true)}
         {text("mc_motor_no", "شماره موتور", true)}
         <Field
-          label="شماره کارت NFC"
-          hint="کارت را روی ریدر بگذارید. برای برداشتن کارت گم‌شده، خانه را خالی بگذارید."
+          label="کارت NFC اول"
+          hint="در این خانه کلیک کنید و کارت را روی ریدر بگذارید. برای برداشتن کارت گم‌شده، خانه را خالی بگذارید."
           error={fe("nfc_uid")}
         >
           <CardInput value={f.nfc_uid ?? ""} onChange={(v) => set("nfc_uid", v)} placeholder="کارت را اسکن کنید" />
+        </Field>
+        <Field
+          label="کارت NFC دوم"
+          hint="هر دو کارت همین فاکتور را باز می‌کنند."
+          error={fe("nfc_uid2")}
+        >
+          <CardInput value={f.nfc_uid2 ?? ""} onChange={(v) => set("nfc_uid2", v)} placeholder="کارت دوم را اسکن کنید" />
         </Field>
         <Field label="قدرت موتور (وات)" error={fe("mc_motor_power_w")}>
           <NumberInput value={f.mc_motor_power_w} min={0} onChange={(v) => set("mc_motor_power_w", v)} />

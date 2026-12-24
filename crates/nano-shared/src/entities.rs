@@ -203,6 +203,11 @@ pub const ENTITIES: &[EntityDef] = &[
             // nothing is written to the card, which means a shop can use any
             // blank card it already has.
             c("nfc_uid", Text),
+            // A second card, because a motorcycle is sold with two: one stays
+            // on the machine and one goes in the owner's pocket. They are
+            // different cards with different numbers and both must find this
+            // same factor.
+            c("nfc_uid2", Text),
             c("mc_notes", Text),
             // The battery sold with it.
             c("bat_brand", Text),

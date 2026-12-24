@@ -665,12 +665,18 @@ export function CardInput({
   autoFocus?: boolean;
   placeholder?: string;
 }) {
-  // A reader that does not type is read directly instead. Whichever kind the
-  // shop owns, putting a card down fills this field.
+  // Only the box with the cursor in it takes the card.
+  //
+  // A motorcycle is sold with two cards, so there are two of these on the
+  // factor. Without this, one tap would fill both boxes with the same number
+  // -- and a reader that types instead already behaves this way, because it
+  // types wherever the cursor is. Click the box you mean and tap the card;
+  // both kinds of reader then do the same thing.
+  const [focused, setFocused] = useState(!!autoFocus);
   useCardReader((uid) => {
     onChange(uid);
     onScan?.(uid);
-  });
+  }, focused);
   return (
     <div className="relative">
       <CreditCard className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
@@ -679,6 +685,8 @@ export function CardInput({
         autoFocus={autoFocus}
         placeholder={placeholder}
         className="ltr text-left uppercase ps-9"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={(e) => onChange(normalizeCardUid(e.target.value))}
         onKeyDown={(e) => {
           if (e.key !== "Enter") return;

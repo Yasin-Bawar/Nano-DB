@@ -37,6 +37,7 @@ const FIELDS: &[&str] = &[
     "mc_motor_no",
     "mc_motor_power_w",
     "nfc_uid",
+    "nfc_uid2",
     "mc_notes",
     "bat_brand",
     "bat_model",
@@ -66,7 +67,7 @@ SELECT i.id, i.invoice_no, i.sale_date, i.amount, i.amount_usd, i.exchange_rate,
        i.status, i.void_reason, i.notes,
        i.sync_state, i.created_at, i.updated_at, i.customer_id, i.current_owner_id, i.seller_id,
        i.mc_brand, i.mc_model, i.mc_color, i.mc_chassis_no, i.mc_motor_no,
-       i.mc_motor_power_w, i.nfc_uid, i.mc_notes,
+       i.mc_motor_power_w, i.nfc_uid, i.nfc_uid2, i.mc_notes,
        i.bat_brand, i.bat_model, i.bat_serial, i.bat_chemistry, i.bat_voltage, i.bat_capacity_ah,
        i.bat_count, i.bat_warranty_months, i.bat_warranty_end, i.bat_notes,
        i.free_service_months, i.free_service_visits, i.free_service_end,
@@ -329,7 +330,7 @@ pub fn lookup(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     let card = normalize_card_uid(&needle);
     let sql = format!(
         "{SELECT_SQL} WHERE i.deleted = 0 AND (
-            upper(coalesce(i.nfc_uid,'')) = ?4
+            upper(coalesce(i.nfc_uid,'')) = ?4 OR upper(coalesce(i.nfc_uid2,'')) = ?4
             OR upper(coalesce(i.mc_chassis_no,'')) = ?2
             OR upper(coalesce(i.mc_motor_no,'')) = ?2 OR upper(coalesce(i.bat_serial,'')) = ?2
             OR upper(i.invoice_no) = ?2
@@ -404,12 +405,14 @@ pub fn normalize_card_uid(raw: &str) -> String {
 }
 
 fn normalize_card_field(m: &mut Map<String, Value>) {
-    if let Some(Value::String(s)) = m.get("nfc_uid") {
-        let uid = normalize_card_uid(s);
-        // Cleared on purpose -- a card that was lost or moved to another
-        // machine -- is stored as nothing, not as an empty string, so the
-        // uniqueness check and the counter search both skip it.
-        m.insert("nfc_uid".into(), if uid.is_empty() { Value::Null } else { json!(uid) });
+    for field in CARD_FIELDS {
+        if let Some(Value::String(s)) = m.get(*field) {
+            let uid = normalize_card_uid(s);
+            // Cleared on purpose -- a card that was lost or moved to another
+            // machine -- is stored as nothing, not as an empty string, so the
+            // uniqueness check and the counter search both skip it.
+            m.insert((*field).into(), if uid.is_empty() { Value::Null } else { json!(uid) });
+        }
     }
 }
 
@@ -442,13 +445,19 @@ fn chassis_taken(conn: &Connection, chassis: &str, except_id: Option<&str>) -> A
 fn card_taken(conn: &Connection, uid: &str, except_id: Option<&str>) -> ApiResult<Option<String>> {
     db::query_json(
         conn,
-        "SELECT invoice_no FROM invoices WHERE upper(coalesce(nfc_uid,'')) = ?1
+        "SELECT invoice_no FROM invoices
+         WHERE (upper(coalesce(nfc_uid,'')) = ?1 OR upper(coalesce(nfc_uid2,'')) = ?1)
          AND deleted = 0 AND status = 'completed' AND id <> coalesce(?2, '') LIMIT 1",
         &[uid.to_uppercase().into(), except_id.map(|s| s.to_string()).into()],
         None,
     )
     .map(|rows| rows.first().and_then(|r| r["invoice_no"].as_str().map(str::to_string)))
 }
+
+/// Both card boxes on a factor. A motorcycle is sold with two cards: one
+/// stays on the machine, one goes in the owner's pocket, and either of them
+/// must bring this factor up.
+const CARD_FIELDS: &[&str] = &["nfc_uid", "nfc_uid2"];
 
 fn card_error(invoice_no: &str) -> ApiError {
     ApiError::validation("nfc_uid", format!("این کارت قبلاً به فاکتور {invoice_no} داده شده است"))
@@ -470,7 +479,8 @@ pub fn create(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     upper_identifiers(&mut m);
     normalize_card_field(&mut m);
 
-    if let Some(uid) = m.get("nfc_uid").and_then(Value::as_str) {
+    for field in CARD_FIELDS {
+        let Some(uid) = m.get(*field).and_then(Value::as_str) else { continue };
         if let Some(other) = card_taken(conn, uid, None)? {
             return Err(card_error(&other));
         }
@@ -563,7 +573,8 @@ pub fn update(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     normalize_fields(&mut m, &[]);
     upper_identifiers(&mut m);
     normalize_card_field(&mut m);
-    if let Some(uid) = m.get("nfc_uid").and_then(Value::as_str) {
+    for field in CARD_FIELDS {
+        let Some(uid) = m.get(*field).and_then(Value::as_str) else { continue };
         if let Some(other) = card_taken(conn, uid, Some(&id))? {
             return Err(card_error(&other));
         }

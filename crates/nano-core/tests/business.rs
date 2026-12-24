@@ -598,3 +598,55 @@ fn a_factor_with_no_card_is_not_found_by_one() {
     let rows = app.call("invoices.lookup", json!({ "q": "---" }));
     assert_eq!(rows["rows"].as_array().unwrap().len(), 0);
 }
+
+
+/// A motorcycle is sold with two cards -- one stays on the machine, one goes
+/// in the owner's pocket -- and either of them brings up the same factor.
+#[test]
+fn either_of_a_motorcycles_two_cards_finds_it() {
+    let app = common::TestApp::new();
+    let invoice = app.invoice("CARD-5", 100_000);
+    let id = invoice["invoice"]["id"].as_str().unwrap().to_string();
+
+    app.call("invoices.update", json!({ "row": { "id": id, "nfc_uid": "0A0A0A0A", "nfc_uid2": "0b:0b:0b:0b" } }));
+
+    for typed in ["0A0A0A0A", "0B0B0B0B", "0b 0b 0b 0b"] {
+        let rows = app.call("invoices.lookup", json!({ "q": typed }));
+        let rows = rows["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "`{typed}` should find exactly one factor");
+        assert_eq!(rows[0]["id"], json!(id), "both cards belong to the same motorcycle");
+    }
+}
+
+/// Scanning one card twice is a slip at the counter, and leaves a motorcycle
+/// with one card while the screen shows two.
+#[test]
+fn the_same_card_cannot_fill_both_boxes() {
+    let app = common::TestApp::new();
+    let invoice = app.invoice("CARD-6", 100_000);
+    let err = app
+        .call_as(
+            &app.admin,
+            "invoices.update",
+            json!({ "row": { "id": invoice["invoice"]["id"], "nfc_uid": "0C0C0C0C", "nfc_uid2": "0c0c0c0c" } }),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "VALIDATION");
+}
+
+/// A card on one motorcycle's second slot is still taken, and cannot be given
+/// to another machine's first.
+#[test]
+fn a_second_card_is_as_taken_as_a_first() {
+    let app = common::TestApp::new();
+    let first = app.invoice("CARD-7", 100_000);
+    let first_no = first["invoice"]["invoice_no"].as_str().unwrap().to_string();
+    app.call("invoices.update", json!({ "row": { "id": first["invoice"]["id"], "nfc_uid2": "0D0D0D0D" } }));
+
+    let second = app.invoice("CARD-8", 100_000);
+    let err = app
+        .call_as(&app.admin, "invoices.update", json!({ "row": { "id": second["invoice"]["id"], "nfc_uid": "0D0D0D0D" } }))
+        .unwrap_err();
+    assert_eq!(err.code, "VALIDATION");
+    assert!(err.message.contains(&first_no), "{}", err.message);
+}

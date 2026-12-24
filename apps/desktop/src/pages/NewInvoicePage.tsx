@@ -26,6 +26,7 @@ const INVOICE_KEYS = [
   "mc_motor_no",
   "mc_motor_power_w",
   "nfc_uid",
+  "nfc_uid2",
   "mc_notes",
   "bat_brand",
   "bat_model",
@@ -298,13 +299,20 @@ export default function NewInvoicePage() {
             <NumberInput value={f.mc_motor_power_w} min={0} onChange={(v) => set("mc_motor_power_w", v)} />
           </Field>
           <Field
-            label="شماره کارت NFC"
-            hint="کارت را روی ریدر بگذارید تا شماره‌اش خودش نوشته شود، یا شماره را تایپ کنید. اختیاری است."
+            label="کارت NFC اول"
+            hint="در این خانه کلیک کنید و کارت را روی ریدر بگذارید. اختیاری است."
             error={fe("nfc_uid")}
           >
             <CardInput value={f.nfc_uid ?? ""} onChange={(v) => set("nfc_uid", v)} placeholder="کارت را اسکن کنید" />
           </Field>
-          <Field label="یادداشت موترسایکل" error={fe("mc_notes")} className="md:col-span-2">
+          <Field
+            label="کارت NFC دوم"
+            hint="کارت دومی که با موترسایکل داده می‌شود. هر دو کارت همین فاکتور را باز می‌کنند."
+            error={fe("nfc_uid2")}
+          >
+            <CardInput value={f.nfc_uid2 ?? ""} onChange={(v) => set("nfc_uid2", v)} placeholder="کارت دوم را اسکن کنید" />
+          </Field>
+          <Field label="یادداشت موترسایکل" error={fe("mc_notes")} className="md:col-span-3">
             <Textarea value={f.mc_notes ?? ""} onChange={(e) => set("mc_notes", e.target.value)} />
           </Field>
         </div>

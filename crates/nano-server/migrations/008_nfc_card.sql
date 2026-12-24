@@ -14,6 +14,11 @@
 -- Separators and case are settled before the value is ever stored
 -- (`normalize_card_uid`), so comparisons are plain equality.
 
-ALTER TABLE invoices ADD COLUMN nfc_uid text CHECK (nfc_uid IS NULL OR nfc_uid <> '');
+-- Two of them: a motorcycle is sold with one card that stays on the machine
+-- and one that goes in the owner's pocket. Different cards, different
+-- numbers, and either must find this same invoice.
+ALTER TABLE invoices ADD COLUMN nfc_uid  text CHECK (nfc_uid  IS NULL OR nfc_uid  <> '');
+ALTER TABLE invoices ADD COLUMN nfc_uid2 text CHECK (nfc_uid2 IS NULL OR nfc_uid2 <> '');
 
-CREATE INDEX IF NOT EXISTS invoices_nfc_idx ON invoices (nfc_uid);
+CREATE INDEX IF NOT EXISTS invoices_nfc_idx  ON invoices (nfc_uid);
+CREATE INDEX IF NOT EXISTS invoices_nfc2_idx ON invoices (nfc_uid2);

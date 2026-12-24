@@ -354,12 +354,22 @@ pub fn validate_row(entity_name: &str, row: &Value) -> Result<(), ValidationErro
             // serial, occasionally letters. Separators and case are stripped
             // before it ever reaches here, so anything left that is not a
             // letter or a digit came from a keyboard, not a card.
-            if let Some(uid) = v.str("nfc_uid") {
+            for field in ["nfc_uid", "nfc_uid2"] {
+                let Some(uid) = v.str(field) else { continue };
                 if uid.len() > 64 {
-                    return Err(ValidationError::new("nfc_uid", "شماره کارت بیش از حد طولانی است"));
+                    return Err(ValidationError::new(field, "شماره کارت بیش از حد طولانی است"));
                 }
                 if !uid.chars().all(|c| c.is_ascii_alphanumeric()) {
-                    return Err(ValidationError::new("nfc_uid", "شماره کارت باید فقط حرف و عدد باشد"));
+                    return Err(ValidationError::new(field, "شماره کارت باید فقط حرف و عدد باشد"));
+                }
+            }
+            // The same card in both boxes is a slip at the counter -- the
+            // clerk scanned one card twice instead of two -- and silently
+            // keeping it would leave the motorcycle with one card while the
+            // screen showed two.
+            if let (Some(a), Some(b)) = (v.str("nfc_uid"), v.str("nfc_uid2")) {
+                if a == b {
+                    return Err(ValidationError::new("nfc_uid2", "هر دو کارت یک شماره دارند؛ کارت دوم را اسکن کنید"));
                 }
             }
 
