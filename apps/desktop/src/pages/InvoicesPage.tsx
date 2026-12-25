@@ -169,7 +169,7 @@ export default function InvoicesPage() {
 
       <Card padded={false}>
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-100 p-4">
-          <SearchInput value={f.q} onChange={(v) => set("q", v)} placeholder="مشتری، شاسی، سریال باتری، شماره فاکتور..." />
+          <SearchInput value={f.q} onChange={(v) => set("q", v)} placeholder="مشتری، شاسی، سریال باتری، شماره فاکتور، کارت NFC..." />
           <Select value={f.status} onChange={(e) => set("status", e.target.value)} className="w-40">
             <option value="">همه فاکتورها</option>
             <option value="completed">تکمیل شده</option>

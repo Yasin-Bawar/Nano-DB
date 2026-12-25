@@ -557,6 +557,12 @@ impl ListParams {
     pub fn q(&self) -> String {
         crate::util::like_pattern(self.q.as_deref().unwrap_or(""))
     }
+    /// What was actually typed or scanned, before it was turned into a LIKE
+    /// pattern. A card number has to be stripped of its separators, which
+    /// cannot be done once the wildcards are on.
+    pub fn q_raw(&self) -> &str {
+        self.q.as_deref().unwrap_or("")
+    }
     pub fn limit(&self) -> i64 {
         self.limit.unwrap_or(200).clamp(1, 2000)
     }

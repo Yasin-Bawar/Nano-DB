@@ -45,6 +45,46 @@ const SEARCH_FILTER: &str = "c.deleted = 0 AND (c.full_name LIKE ?1 ESCAPE '\\' 
     OR coalesce(c.phone2,'') LIKE ?1 ESCAPE '\\' OR coalesce(c.national_id,'') LIKE ?1 ESCAPE '\\'
     OR coalesce(c.code,'') LIKE ?1 ESCAPE '\\' OR coalesce(c.father_name,'') LIKE ?1 ESCAPE '\\')";
 
+/// The same search, plus the cards on the machines he owns.
+///
+/// A customer is found by a card because the person at the counter has the
+/// card in his hand and nothing else: no name spelled the way the shop spelled
+/// it, often no telephone. The card belongs to a motorcycle, and a motorcycle
+/// belongs to whoever has it now -- so the owner is searched, not only the
+/// first buyer, or a machine that was sold on would bring up the wrong person.
+///
+/// Only where the build keeps invoices at all; the warehouse on its own has no
+/// such table and asking would be an error rather than an empty answer.
+const SEARCH_FILTER_WITH_CARDS: &str = "c.deleted = 0 AND (c.full_name LIKE ?1 ESCAPE '\\' OR c.phone LIKE ?1 ESCAPE '\\'
+    OR coalesce(c.phone2,'') LIKE ?1 ESCAPE '\\' OR coalesce(c.national_id,'') LIKE ?1 ESCAPE '\\'
+    OR coalesce(c.code,'') LIKE ?1 ESCAPE '\\' OR coalesce(c.father_name,'') LIKE ?1 ESCAPE '\\'
+    OR (?4 <> '' AND EXISTS (SELECT 1 FROM invoices i WHERE i.deleted = 0
+        AND (i.current_owner_id = c.id OR i.customer_id = c.id)
+        AND (upper(coalesce(i.nfc_uid,'')) LIKE ?4 ESCAPE '\\'
+          OR upper(coalesce(i.nfc_uid2,'')) LIKE ?4 ESCAPE '\\'))))";
+
+/// A scanned card arrives with whatever separators the reader's firmware uses,
+/// and a clerk copying one off the back of a card adds their own spacing. The
+/// stored number has none, so the typed one is stripped to match it.
+fn card_pattern(q: &str) -> String {
+    let uid = super::invoices::normalize_card_uid(q);
+    // Three characters is where `invoices.lookup` starts too: fewer would make
+    // every card in the shop a match.
+    if uid.chars().count() < 3 {
+        String::new()
+    } else {
+        format!("%{uid}%")
+    }
+}
+
+/// Which filter this build can use, and the card pattern to go with it.
+fn search_for(app: Domain, q: &str) -> (&'static str, String) {
+    match app {
+        Domain::Stock => (SEARCH_FILTER, String::new()),
+        _ => (SEARCH_FILTER_WITH_CARDS, card_pattern(q)),
+    }
+}
+
 /// What each application can say about a customer beyond the name and phone.
 ///
 /// Nothing here is optional decoration: it is the figure the person at the
@@ -66,14 +106,27 @@ pub fn list(conn: &Connection, ctx: &Ctx, app: Domain, params: Value) -> ApiResu
     ctx.require(Permission::CustomersView)?;
     let a: ListParams = p(params)?;
     let counts = counts_sql(app);
+    let (filter, card) = search_for(app, a.q_raw());
     let sql = format!(
         "SELECT c.id, c.code, c.full_name, c.father_name, c.grandfather_name, c.phone, c.phone2,
                 c.national_id, c.province, c.address, c.shop_name, c.customer_kind, c.credit_limit,
                 c.sync_state, c.created_at, {counts}
-         FROM customers c WHERE {SEARCH_FILTER} ORDER BY c.full_name LIMIT ?2 OFFSET ?3"
+         FROM customers c WHERE {filter} ORDER BY c.full_name LIMIT ?2 OFFSET ?3"
     );
-    let rows = db::query_json(conn, &sql, &[a.q().into(), a.limit().into(), a.offset().into()], None)?;
-    let total = db::scalar_i64(conn, &format!("SELECT count(*) FROM customers c WHERE {SEARCH_FILTER}"), &[a.q().into()])?;
+    // The warehouse on its own has no invoices table, so its filter names only
+    // three parameters and must be given only three: a fourth is an error, not
+    // a spare.
+    let mut list_args: Vec<rusqlite::types::Value> = vec![a.q().into(), a.limit().into(), a.offset().into()];
+    // The count has no limit or offset of its own, but SQLite counts parameters
+    // up to the highest one named, so ?2 and ?3 still have to be filled when
+    // the card at ?4 is there.
+    let mut count_args: Vec<rusqlite::types::Value> = vec![a.q().into()];
+    if filter == SEARCH_FILTER_WITH_CARDS {
+        list_args.push(card.clone().into());
+        count_args.extend([0.into(), 0.into(), card.into()]);
+    }
+    let rows = db::query_json(conn, &sql, &list_args, None)?;
+    let total = db::scalar_i64(conn, &format!("SELECT count(*) FROM customers c WHERE {filter}"), &count_args)?;
     Ok(json!({ "rows": rows, "total": total }))
 }
 

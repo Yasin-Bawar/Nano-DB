@@ -150,6 +150,11 @@ pub fn list(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     let q = a.q();
     if q != "%%" {
         let n = next(&mut args, q.into());
+        // A card reader types the number with whatever separators its firmware
+        // uses, and the stored one has none, so the typed text is stripped to
+        // match it. The filter bar then finds a card as readily as it finds a
+        // plate, and the clerk does not have to know which box to use.
+        let c = next(&mut args, card_like(a.q_raw()).into());
         where_sql.push_str(&format!(
             " AND (i.invoice_no LIKE ?{n} ESCAPE '\\'
               OR coalesce(i.mc_chassis_no,'') LIKE ?{n} ESCAPE '\\' OR coalesce(i.mc_motor_no,'') LIKE ?{n} ESCAPE '\\'
@@ -157,7 +162,9 @@ pub fn list(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
               OR coalesce(i.mc_model,'') LIKE ?{n} ESCAPE '\\' OR coalesce(i.bat_brand,'') LIKE ?{n} ESCAPE '\\'
               OR coalesce(b.full_name,'') LIKE ?{n} ESCAPE '\\' OR coalesce(b.phone,'') LIKE ?{n} ESCAPE '\\'
               OR coalesce(b.national_id,'') LIKE ?{n} ESCAPE '\\' OR coalesce(o.full_name,'') LIKE ?{n} ESCAPE '\\'
-              OR coalesce(o.phone,'') LIKE ?{n} ESCAPE '\\' OR coalesce(o.national_id,'') LIKE ?{n} ESCAPE '\\')"
+              OR coalesce(o.phone,'') LIKE ?{n} ESCAPE '\\' OR coalesce(o.national_id,'') LIKE ?{n} ESCAPE '\\'
+              OR (?{c} <> '' AND (upper(coalesce(i.nfc_uid,'')) LIKE ?{c} ESCAPE '\\'
+                               OR upper(coalesce(i.nfc_uid2,'')) LIKE ?{c} ESCAPE '\\')))"
         ));
     }
 
@@ -400,6 +407,18 @@ fn apply_windows(m: &mut Map<String, Value>, sale_date: &str) -> ApiResult<()> {
 /// the reader, the firmware and whether a person retyped it. All of those are
 /// the same card and must find the same factor, so separators go and case is
 /// settled here, once, before anything is stored or searched.
+/// A typed or scanned card as a LIKE pattern, or nothing when too short to be
+/// one. Three characters is where `lookup` starts as well: fewer would make
+/// every card in the shop a match.
+fn card_like(raw: &str) -> String {
+    let uid = normalize_card_uid(raw);
+    if uid.chars().count() < 3 {
+        String::new()
+    } else {
+        format!("%{uid}%")
+    }
+}
+
 pub fn normalize_card_uid(raw: &str) -> String {
     raw.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase()
 }

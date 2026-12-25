@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { BatteryCharging, Bike, Plus, Wrench, X } from "lucide-react";
 import { Badge, Button, Card, ErrorBox, Field, Input, PageHeader, Select, StatusBadge, Textarea } from "../components/ui";
 import { DataTable, type Column } from "../components/DataTable";
-import { SearchInput, CustomerPicker, NumberInput, type CustomerOption } from "../components/inputs";
+import { SearchInput, CustomerPicker, CardInput, NumberInput, type CustomerOption } from "../components/inputs";
 import { Modal } from "../components/Modal";
 import { useToast } from "../components/Toast";
 import { ApiError, rpc } from "../lib/api";
@@ -221,12 +221,66 @@ function IntakeModal({
   const [problems, setProblems] = useState<DraftProblem[]>([]);
   const [err, setErr] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
+  const [card, setCard] = useState("");
+  const [found, setFound] = useState<any | null>(null);
 
   const reset = () => {
     setF({ bat_count: 1 });
     setExisting(null);
     setProblems([]);
     setErr(null);
+    setCard("");
+    setFound(null);
+  };
+
+  /**
+   * The card on the machine's handlebars, scanned at the repair counter.
+   *
+   * Everything the shop already knows about this motorcycle is written on its
+   * factor, so none of it is typed again: the owner, the machine and its
+   * battery are filled in from there and the clerk writes only what is wrong
+   * with it. The factor also says whether the battery is still under warranty,
+   * which is the first thing the bench needs to know and the one thing nobody
+   * can tell by looking at the machine.
+   */
+  const scanCard = async (uid: string) => {
+    const q = uid.trim();
+    if (q.length < 3) return;
+    setErr(null);
+    try {
+      const out = await rpc<{ rows: any[] }>("invoices.lookup", { q });
+      const row = out.rows?.[0];
+      if (!row) {
+        setFound(null);
+        toast.error("این کارت به هیچ فاکتوری وصل نیست");
+        return;
+      }
+      setFound(row);
+      // The current owner, not the first buyer: a motorcycle that was sold on
+      // belongs to whoever has it now, and he is the one at the counter.
+      if (row.current_owner_id) {
+        setExisting({ id: row.current_owner_id, full_name: row.owner_name ?? "", phone: row.owner_phone ?? null });
+      }
+      setF((prev) => ({
+        ...prev,
+        mc_chassis_no: row.mc_chassis_no ?? prev.mc_chassis_no ?? "",
+        mc_brand: row.mc_brand ?? "",
+        mc_model: row.mc_model ?? "",
+        mc_color: row.mc_color ?? "",
+        mc_motor_no: row.mc_motor_no ?? "",
+        bat_brand: row.bat_brand ?? "",
+        bat_model: row.bat_model ?? "",
+        bat_serial: row.bat_serial ?? "",
+        bat_chemistry: row.bat_chemistry ?? "",
+        bat_voltage: row.bat_voltage ?? "",
+        bat_capacity_ah: row.bat_capacity_ah ?? "",
+        bat_count: row.bat_count ?? prev.bat_count ?? 1,
+      }));
+      toast.success(`فاکتور ${faDigits(row.invoice_no ?? "")} پیدا شد`);
+    } catch (e: any) {
+      setFound(null);
+      toast.error(e?.message ?? "جستجوی کارت ناموفق بود");
+    }
   };
 
   const set = (k: string, v: any) => setF((s) => ({ ...s, [k]: v }));
@@ -307,6 +361,57 @@ function IntakeModal({
       <ErrorBox message={err && !err.field ? err.message : null} />
 
       <div className="grid gap-4 md:grid-cols-3">
+        <Field
+          label="کارت NFC موترسایکل"
+          hint="کارت را روی ریدر بگذارید تا مشخصات مشتری، موترسایکل و باتری خودش پر شود. بعد فقط مشکلات را بنویسید."
+          className="md:col-span-3"
+        >
+          <CardInput value={card} onChange={setCard} onScan={scanCard} autoFocus placeholder="کارت را اسکن کنید" />
+        </Field>
+
+        {found && (
+          <div className="md:col-span-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-medium">فاکتور {faDigits(found.invoice_no ?? "")}</span>
+              <span className="text-slate-600">
+                خریداری شده: {formatDate(found.sale_date)}
+              </span>
+              <span className="text-slate-600">
+                مالک فعلی: {found.owner_name ?? "—"}
+                {found.owner_phone ? ` · ${faDigits(found.owner_phone)}` : ""}
+              </span>
+              {found.is_transferred ? <Badge tone="amber">انتقال‌یافته</Badge> : null}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+              {/* The first thing the bench asks: does the shop pay for this, or does he? */}
+              <span>
+                گرانتی باتری:{" "}
+                {found.bat_warranty_state === "active" ? (
+                  <Badge tone="green">فعال تا {formatDate(found.bat_warranty_end)}</Badge>
+                ) : found.bat_warranty_state === "expired" ? (
+                  <Badge tone="red">ختم شده ({formatDate(found.bat_warranty_end)})</Badge>
+                ) : (
+                  <Badge>بدون گرانتی</Badge>
+                )}
+              </span>
+              <span>
+                آچارکشی رایگان:{" "}
+                {found.free_service_state === "available" ? (
+                  <Badge tone="green">
+                    {faDigits(String(found.free_remaining ?? 0))} مراجعه باقی · تا {formatDate(found.free_service_end)}
+                  </Badge>
+                ) : found.free_service_state === "used_up" ? (
+                  <Badge tone="amber">مراجعه‌ها تمام شده</Badge>
+                ) : found.free_service_state === "expired" ? (
+                  <Badge tone="red">مهلت ختم شده</Badge>
+                ) : (
+                  <Badge>ندارد</Badge>
+                )}
+              </span>
+            </div>
+          </div>
+        )}
+
         <Field
           label="مشتری قبلی"
           hint="اگر در سیستم ثبت است، او را جستجو کنید"

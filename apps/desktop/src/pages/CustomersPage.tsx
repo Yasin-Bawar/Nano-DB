@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { faDigits, formatDate, formatMoney, formatNumber } from "../lib/format";
 import { DataTable } from "../components/DataTable";
 import { SearchInput } from "../components/inputs";
+import { useCardReader } from "../lib/nfc";
 import { Button, ErrorBox, PageHeader } from "../components/ui";
 import { CustomerModal } from "./CustomerModal";
 
@@ -13,6 +14,11 @@ export default function CustomersPage() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
+  // The person at the counter has the card in his hand and nothing else: no
+  // name spelled the way the shop spelled it, often no telephone. A tap puts
+  // the number in the same box a name would go in, and the search finds
+  // whoever owns that machine now.
+  useCardReader((uid) => setQ(uid));
   const [open, setOpen] = useState(false);
   const dq = useDebounced(q);
   const { data, loading, error, reload } = useRpc<{ rows: any[]; total: number }>("customers.list", {
@@ -26,7 +32,7 @@ export default function CustomersPage() {
         subtitle={data ? `${formatNumber(data.total)} مشتری` : undefined}
         actions={
           <>
-            <SearchInput value={q} onChange={setQ} placeholder="نام، تلفن، تذکره یا کد..." autoFocus />
+            <SearchInput value={q} onChange={setQ} placeholder="نام، تلفن، تذکره، کد یا کارت NFC..." autoFocus />
             {can("customers.edit") && (
               <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>
                 مشتری جدید

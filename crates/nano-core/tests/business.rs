@@ -650,3 +650,37 @@ fn a_second_card_is_as_taken_as_a_first() {
     assert_eq!(err.code, "VALIDATION");
     assert!(err.message.contains(&first_no), "{}", err.message);
 }
+
+/// The counter and the customer list both find a machine by its card.
+///
+/// Two separate searches had to learn it: the factor list's filter bar, and
+/// the customer search, which reaches a person through the machine he owns.
+#[test]
+fn a_card_is_found_by_the_ordinary_searches_too() {
+    let app = common::TestApp::new();
+    let invoice = app.invoice("CARD-9", 100_000);
+    let id = invoice["invoice"]["id"].as_str().unwrap().to_string();
+    app.call("invoices.update", json!({ "row": { "id": id, "nfc_uid": "0E0E0E0E", "nfc_uid2": "0F0F0F0F" } }));
+
+    // The filter bar, with either card and however it was typed.
+    for typed in ["0E0E0E0E", "0f:0f:0f:0f", "0F0F"] {
+        let out = app.call("invoices.list", json!({ "q": typed }));
+        let rows = out["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "the factor list should find `{typed}`");
+        assert_eq!(rows[0]["id"], json!(id));
+    }
+
+    // The customer search reaches the owner through his machine.
+    let owner = invoice["invoice"]["current_owner_id"].as_str().unwrap().to_string();
+    let out = app.call("customers.list", json!({ "q": "0e:0e:0e:0e" }));
+    let rows = out["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "the customer list should find the owner by his card");
+    assert_eq!(rows[0]["id"], json!(owner));
+
+    // And a card nobody holds finds nobody, rather than everybody.
+    assert_eq!(app.call("invoices.list", json!({ "q": "AAAAAAAA" }))["rows"].as_array().unwrap().len(), 0);
+    assert_eq!(app.call("customers.list", json!({ "q": "AAAAAAAA" }))["rows"].as_array().unwrap().len(), 0);
+
+    // An ordinary search is untouched by any of it.
+    assert_eq!(app.call("invoices.list", json!({ "q": "CARD-9" }))["rows"].as_array().unwrap().len(), 1);
+}
