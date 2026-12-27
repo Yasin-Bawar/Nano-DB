@@ -251,27 +251,35 @@ fn large_attachments_are_pushed_in_several_requests() {
     );
 }
 
+
 /// A build with the shop's database compiled into it shows no address box, so
 /// the connect form must not send one.
 ///
 /// It did: the hidden box kept its "https://" placeholder and sent it, and the
 /// address was refused for being too short. The shop saw an error about an
 /// address on a screen that never asked for one, with nothing to correct.
+///
+/// What is compiled in differs between a developer's machine and a release
+/// build, so the test asks which this is rather than assuming.
 #[test]
-fn connecting_without_an_address_does_not_complain_about_https() {
+fn connecting_without_an_address_uses_the_one_compiled_in() {
     let app = common::TestApp::new();
-    let err = app
-        .call_as(&app.admin, "device.register", json!({ "admin_username": "admin", "admin_password": "admin1234" }))
-        .unwrap_err();
-    // No address is compiled into a test build, so it is still an error -- but
-    // one about a missing address, never the https rule, which the shop cannot
-    // act on when there is no box to type into.
-    assert_eq!(err.field.as_deref(), Some("server_url"));
-    assert!(!err.message.contains("https"), "{}", err.message);
+    let built_in = app.call("app.status", json!({}))["online_built_in"] == json!(true);
+    let out =
+        app.call_as(&app.admin, "device.register", json!({ "admin_username": "admin", "admin_password": "admin1234" }));
+    if built_in {
+        out.expect("an address is compiled in, so none needs typing");
+    } else {
+        // Nothing to fall back on, so an address really is required -- and the
+        // form that asks for one is shown in such a build.
+        assert_eq!(out.unwrap_err().field.as_deref(), Some("server_url"));
+    }
 
-    // An address that is typed is still honoured, and still has to be https.
-    let bad = app
-        .call_as(&app.admin, "device.register", json!({ "server_url": "http://nano.example.com" }))
-        .unwrap_err();
+    // An address that is typed is still checked, whichever kind of build this
+    // is: a shop running its own server must be told when it is wrong rather
+    // than have it quietly dropped.
+    let app = common::TestApp::new();
+    let bad =
+        app.call_as(&app.admin, "device.register", json!({ "server_url": "http://nano.example.com" })).unwrap_err();
     assert!(bad.message.contains("https"), "{}", bad.message);
 }

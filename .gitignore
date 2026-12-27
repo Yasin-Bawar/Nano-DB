@@ -3,7 +3,6 @@ node_modules/
 dist/
 *.db
 *.db-*
-.env
 *.key
 apps/desktop/src-tauri/gen/schemas/
 coverage/
@@ -12,3 +11,4 @@ coverage/
 nano-acct-data/
 nano-sales-data/
 *.secret
+config.bat
