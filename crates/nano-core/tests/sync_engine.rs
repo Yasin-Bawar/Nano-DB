@@ -250,3 +250,28 @@ fn large_attachments_are_pushed_in_several_requests() {
         20
     );
 }
+
+/// A build with the shop's database compiled into it shows no address box, so
+/// the connect form must not send one.
+///
+/// It did: the hidden box kept its "https://" placeholder and sent it, and the
+/// address was refused for being too short. The shop saw an error about an
+/// address on a screen that never asked for one, with nothing to correct.
+#[test]
+fn connecting_without_an_address_does_not_complain_about_https() {
+    let app = common::TestApp::new();
+    let err = app
+        .call_as(&app.admin, "device.register", json!({ "admin_username": "admin", "admin_password": "admin1234" }))
+        .unwrap_err();
+    // No address is compiled into a test build, so it is still an error -- but
+    // one about a missing address, never the https rule, which the shop cannot
+    // act on when there is no box to type into.
+    assert_eq!(err.field.as_deref(), Some("server_url"));
+    assert!(!err.message.contains("https"), "{}", err.message);
+
+    // An address that is typed is still honoured, and still has to be https.
+    let bad = app
+        .call_as(&app.admin, "device.register", json!({ "server_url": "http://nano.example.com" }))
+        .unwrap_err();
+    assert!(bad.message.contains("https"), "{}", bad.message);
+}

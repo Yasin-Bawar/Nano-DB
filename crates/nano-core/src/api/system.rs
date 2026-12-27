@@ -173,7 +173,10 @@ pub fn join_store(api: &Api, params: Value) -> ApiResult<Value> {
 
 #[derive(Deserialize)]
 struct RegisterParams {
-    server_url: String,
+    // Optional, because a build with the shop's database compiled into it has
+    // no address to ask for: the form that used to collect one is not shown.
+    #[serde(default)]
+    server_url: Option<String>,
     #[serde(default)]
     bootstrap_token: Option<String>,
     #[serde(default)]
@@ -202,11 +205,18 @@ pub fn register_device(api: &Api, ctx: &Ctx, params: Value) -> ApiResult<Value> 
         admin_password: a.admin_password.filter(|s| !s.is_empty()),
         requested_code: has_documents.then_some(code),
     };
+    // The compiled-in address wins over anything the form sent, exactly as it
+    // does when a computer joins from the login page. Without this the page
+    // sent the empty box's "https://" and the address was rejected for being
+    // too short -- an error about an address on a screen with no address on it.
+    let Some(url) = online_url(a.server_url.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())) else {
+        return Err(ApiError::validation("server_url", "آدرس سرور لازم است"));
+    };
     store_api_key(api, a.api_key.as_deref())?;
-    do_register(api, &a.server_url, req)?;
+    do_register(api, &url, req)?;
     {
         let conn = api.conn.lock().unwrap();
-        crate::writer::audit_standalone(&conn, ctx, "device.registered", json!({ "server": a.server_url }))?;
+        crate::writer::audit_standalone(&conn, ctx, "device.registered", json!({ "server": url }))?;
     }
     let report = sync_now(api, Some(ctx));
     Ok(json!({ "ok": true, "sync": report.ok() }))

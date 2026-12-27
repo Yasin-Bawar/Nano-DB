@@ -104,7 +104,9 @@ function describeServer(url: string | null): string {
 
 function RegisterDevice({ onDone, builtIn }: { onDone: () => void; builtIn: boolean }) {
   const toast = useToast();
-  const [url, setUrl] = useState("https://");
+  // No address when one is compiled in: the box is not shown, so a default
+  // here would be sent as though it had been typed.
+  const [url, setUrl] = useState(builtIn ? "" : "https://");
   // With the database compiled in there is no bootstrap token to type: the
   // first computer on an empty database simply registers, and every later one
   // proves itself with an administrator's password.
@@ -118,7 +120,13 @@ function RegisterDevice({ onDone, builtIn }: { onDone: () => void; builtIn: bool
     setBusy(true);
     setErr(null);
     try {
-      await rpc("device.register", mode === "token" ? { server_url: url, bootstrap_token: token } : { server_url: url, admin_username: username, admin_password: password });
+      const where = builtIn ? {} : { server_url: url };
+      await rpc(
+        "device.register",
+        mode === "token"
+          ? { ...where, bootstrap_token: token }
+          : { ...where, admin_username: username, admin_password: password },
+      );
       toast.success("این کمپیوتر به سرور مرکزی وصل شد");
       setPassword("");
       setToken("");
