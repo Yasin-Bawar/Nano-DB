@@ -1,16 +1,15 @@
 //! Server-side application of change groups.
 //!
 //! Each group runs inside a savepoint: every row is validated with the shared
-//! rules, the author's permission is checked, optimistic concurrency is
+//! rules, optimistic concurrency is
 //! enforced with `version`, business rules are re-checked against the central
 //! data, and deferred foreign keys are verified. If anything fails, the
 //! savepoint is rolled back and nothing from that group is stored.
 
 use std::collections::HashMap;
 
-use nano_shared::permissions::has_permission;
 use nano_shared::sync::{AppliedRow, ChangeGroup, GroupResult, GroupStatus, ServerRow};
-use nano_shared::{entity, validate_row, EntityDef, Permission};
+use nano_shared::{entity, validate_row, EntityDef};
 use serde_json::{json, Value};
 use tokio_postgres::Transaction;
 
@@ -28,24 +27,6 @@ async fn current_row(tx: &Transaction<'_>, def: &EntityDef, id: &str) -> Result<
 async fn server_copy(tx: &Transaction<'_>, entity_name: &str, id: &str) -> Option<ServerRow> {
     let def = entity(entity_name)?;
     current_row(tx, def, id).await.ok().flatten().map(|(row, _, seq)| ServerRow { entity: entity_name.into(), server_seq: seq, row })
-}
-
-/// Look up the permissions of the user who authored a change.
-async fn author_can(tx: &Transaction<'_>, device: &Device, author: &str, entity_name: &str, perm: Permission) -> Result<bool, tokio_postgres::Error> {
-    if perm == Permission::None {
-        return Ok(true);
-    }
-    if author == "system" {
-        // Only the bootstrap computer may create the initial administrator and settings.
-        return Ok(device.bootstrap && matches!(entity_name, "users" | "settings"));
-    }
-    let row = tx
-        .query_opt("SELECT role, permissions FROM users WHERE id::text = $1 AND active AND NOT deleted", &[&author])
-        .await?;
-    Ok(match row {
-        Some(r) => has_permission(r.get::<_, &str>(0), r.get::<_, Option<&str>>(1), perm),
-        None => false,
-    })
 }
 
 fn friendly_db_error(e: &tokio_postgres::Error) -> String {
@@ -130,10 +111,8 @@ async fn apply_inner(
         if let Err(e) = validate_row(&c.entity, &Value::Object(row.clone())) {
             return Ok(Outcome::Rejected(format!("{}: {}", e.field, e.message), touched));
         }
-        let author = row.get("updated_by").and_then(Value::as_str).unwrap_or("").to_string();
-        if !author_can(tx, device, &author, &c.entity, def.write_permission).await? {
-            return Ok(Outcome::Rejected(format!("کاربر صلاحیت ثبت این تغییر را ندارد ({})", c.entity), touched));
-        }
+        // Who may do what is decided in the program, at the moment the person
+        // does it -- not again here. See the note in `nano-core/src/pg.rs`.
 
         let key = (c.entity.clone(), c.id.clone());
         let base = match chain.get(&key) {

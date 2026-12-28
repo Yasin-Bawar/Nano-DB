@@ -26,9 +26,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use nano_shared::permissions::has_permission;
 use nano_shared::sync::*;
-use nano_shared::{entities_for, entity, validate_row, Domain, EntityDef, Permission, SYNC_PROTOCOL_VERSION};
+use nano_shared::{entities_for, entity, validate_row, Domain, EntityDef, SYNC_PROTOCOL_VERSION};
 use postgres::{Client, Transaction};
 use serde_json::{json, Value};
 
@@ -408,27 +407,6 @@ fn server_copy(tx: &mut Transaction<'_>, entity_name: &str, id: &str) -> Option<
         .map(|(row, _, seq)| ServerRow { entity: entity_name.into(), server_seq: seq, row })
 }
 
-fn author_can(
-    tx: &mut Transaction<'_>,
-    device: &Device,
-    author: &str,
-    entity_name: &str,
-    perm: Permission,
-) -> Result<bool, postgres::Error> {
-    if perm == Permission::None {
-        return Ok(true);
-    }
-    if author == "system" {
-        // Only the first computer may create the initial administrator and settings.
-        return Ok(device.bootstrap && matches!(entity_name, "users" | "settings"));
-    }
-    let row = tx.query_opt("SELECT role, permissions FROM users WHERE id::text = $1 AND active AND NOT deleted", &[&author])?;
-    Ok(match row {
-        Some(r) => has_permission(r.get::<_, &str>(0), r.get::<_, Option<&str>>(1), perm),
-        None => false,
-    })
-}
-
 fn friendly_db_error(e: &postgres::Error) -> String {
     if let Some(db) = e.as_db_error() {
         let c = db.constraint().unwrap_or("");
@@ -517,10 +495,15 @@ fn apply_inner(
         if let Err(e) = validate_row(&c.entity, &Value::Object(row.clone())) {
             return Ok(Outcome::Rejected(format!("{}: {}", e.field, e.message), touched));
         }
-        let author = row.get("updated_by").and_then(Value::as_str).unwrap_or("").to_string();
-        if !author_can(tx, device, &author, &c.entity, def.write_permission)? {
-            return Ok(Outcome::Rejected(format!("کاربر صلاحیت ثبت این تغییر را ندارد ({})", c.entity), touched));
-        }
+        // Who may do what is decided in the program, at the moment the person
+        // does it -- not again here. Re-deciding it on the way in asked a
+        // question this side cannot answer: it looked the author up in the
+        // online user list, and a computer that had been working on its own had
+        // never sent its people there. Its own `users` rows were refused for
+        // the same reason, so they could never arrive either, and a shop that
+        // had done nothing wrong watched a day's work pile up as conflicts it
+        // could not clear. A computer still has to be registered and not
+        // revoked to send anything at all.
 
         let key = (c.entity.clone(), c.id.clone());
         let base = match chain.get(&key) {

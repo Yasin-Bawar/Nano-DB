@@ -492,6 +492,7 @@ impl Api {
             "sync.queue" => system::sync_queue(conn, &ctx),
             "sync.conflicts" => system::conflicts(conn, &ctx, params),
             "sync.resolve" => system::resolve(conn, &ctx, params),
+            "sync.resolve_all" => system::resolve_all(conn, &ctx, params),
 
             "backup.create" => crate::backup::create(self, conn, &ctx, params),
             "backup.list" => crate::backup::list(self, &ctx),

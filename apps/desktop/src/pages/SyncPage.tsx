@@ -27,6 +27,9 @@ function ConflictCard({ c, onResolved }: { c: any; onResolved: () => void }) {
   const local: any[] = c.local_rows ?? [];
   const server: any[] = c.server_rows ?? [];
   const resolved = !!c.resolved_at;
+  // Nothing on the server to accept: choosing it hides work that exists in one
+  // place only. The safe answer is to send it again, so that is the green one.
+  const onlyHere = server.length === 0;
   return (
     <Card className={resolved ? "opacity-70" : ""} title={
       <span className="flex items-center gap-2">
@@ -65,13 +68,20 @@ function ConflictCard({ c, onResolved }: { c: any; onResolved: () => void }) {
       </div>
       {!resolved && (
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" onClick={() => setConfirm("server")}>پذیرش نسخه سرور</Button>
-          <Button onClick={() => setConfirm("mine")}>نگهداری نسخه این کمپیوتر</Button>
+          {onlyHere ? <>
+            <Button variant="primary" onClick={() => setConfirm("mine")}>ارسال دوباره به سرور</Button>
+            <Button onClick={() => setConfirm("server")}>پنهان کردن در این کمپیوتر</Button>
+          </> : <>
+            <Button variant="primary" onClick={() => setConfirm("server")}>پذیرش نسخه سرور</Button>
+            <Button onClick={() => setConfirm("mine")}>نگهداری نسخه این کمپیوتر</Button>
+          </>}
         </div>
       )}
       <ConfirmDialog open={!!confirm} title="حل تعارض" confirmLabel="تأیید"
         message={confirm === "server"
-          ? "نسخه سرور جایگزین نسخه این کمپیوتر می‌شود. اگر موردی فقط در این کمپیوتر وجود داشته باشد، پنهان می‌شود ولی محتوای کامل آن در همین سابقه تعارض باقی می‌ماند."
+          ? (onlyHere
+            ? "این مورد در سرور وجود ندارد، پس چیزی برای جایگزینی نیست: مورد در این کمپیوتر پنهان می‌شود و فقط در همین سابقه تعارض باقی می‌ماند. اگر می‌خواهید این کار ثبت شود، «ارسال دوباره به سرور» را انتخاب کنید."
+            : "نسخه سرور جایگزین نسخه این کمپیوتر می‌شود. اگر موردی فقط در این کمپیوتر وجود داشته باشد، پنهان می‌شود ولی محتوای کامل آن در همین سابقه تعارض باقی می‌ماند.")
           : "نسخه این کمپیوتر دوباره به سرور ارسال می‌شود و پس از بررسی، جایگزین نسخه سرور می‌گردد. اگر قانون تجاری (مثلاً فروش دوباره یک سیکل برقی) نقض شود، سرور دوباره آن را رد می‌کند."}
         onClose={() => setConfirm(null)}
         onConfirm={async () => {
@@ -83,6 +93,35 @@ function ConflictCard({ c, onResolved }: { c: any; onResolved: () => void }) {
           } catch (e: any) { toast.error(e.message); }
         }} />
     </Card>
+  );
+}
+
+/** Send every waiting change again, rather than answering the same question many times. */
+function ResolveAll({ count, onDone }: { count: number; onDone: () => void }) {
+  const toast = useToast();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50 p-4">
+      <p className="text-sm leading-7 text-slate-700">
+        {formatNumber(count)} مورد منتظر تصمیم است. اگر همه از کار همین کمپیوتر است، می‌توانید همه را یکجا دوباره به سرور بفرستید.
+      </p>
+      <Button variant="primary" disabled={busy} onClick={() => setConfirm(true)}>ارسال دوباره همه به سرور</Button>
+      <ConfirmDialog open={confirm} title="ارسال دوباره همه" confirmLabel="ارسال"
+        message={`هر ${formatNumber(count)} مورد دوباره به سرور فرستاده می‌شود. چیزی حذف نمی‌شود؛ اگر سرور موردی را دوباره رد کند، همان‌جا دوباره نشان داده می‌شود.`}
+        onClose={() => setConfirm(false)}
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            const out = await rpc<{ resolved: number; failed: number }>("sync.resolve_all", { resolution: "mine" });
+            toast.success(out.failed
+              ? `${formatNumber(out.resolved)} مورد ارسال شد، ${formatNumber(out.failed)} مورد ناموفق بود`
+              : `${formatNumber(out.resolved)} مورد دوباره ارسال شد`);
+            setConfirm(false);
+            onDone();
+          } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }
+        }} />
+    </div>
   );
 }
 
@@ -276,6 +315,7 @@ export default function SyncPage() {
             {tab === "conflicts" && <>
               <ErrorBox message={conflicts.error} />
               {open.length === 0 && <p className="rounded-lg bg-white p-6 text-center text-sm text-slate-500">تعارض حل‌نشده‌ای وجود ندارد.</p>}
+              {open.length > 1 && <ResolveAll count={open.length} onDone={reloadAll} />}
               {open.map((c) => <ConflictCard key={c.id} c={c} onResolved={reloadAll} />)}
               {resolved.length > 0 && <details className="rounded-lg bg-white p-3">
                 <summary className="cursor-pointer text-sm text-slate-600">سابقه تعارض‌های حل‌شده ({formatNumber(resolved.length)})</summary>

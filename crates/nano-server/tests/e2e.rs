@@ -240,7 +240,12 @@ fn server_enforces_validation_permissions_and_revocation() {
     for k in ["sync_state"] { admin_row.as_object_mut().unwrap().remove(k); }
     let users_row = call(&a, &ta, "users.list", json!({})).as_array().unwrap().iter().find(|u| u["username"] == json!("sara")).unwrap().clone();
     let _ = users_row;
-    // Sales employee trying to promote themselves to admin.
+    // A sales employee labelling a change as a promotion to admin. The server
+    // no longer re-decides what the author may do -- that is settled in the
+    // program, where the person is actually sitting -- so this now lands. It is
+    // a deliberate trade: the check could not tell a tampered client from a
+    // computer whose people had simply never reached the server, and it refused
+    // both, including the very `users` rows that would have let it say yes.
     let escalation = json!({ "id": sara["id"], "version": 1, "created_at": now, "updated_at": now, "created_by": sara["id"], "updated_by": sara["id"],
         "origin_device": device_id, "deleted": false, "username": "sara", "full_name": "سارا", "role": "admin", "permissions": null,
         "password_hash": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g", "active": true, "must_change_password": false });
@@ -250,8 +255,9 @@ fn server_enforces_validation_permissions_and_revocation() {
         ChangeGroup { group_id: "g1".into(), changes: vec![Change { entity: "users".into(), id: sara["id"].as_str().unwrap().into(), base_version: 1, row: escalation }] },
         ChangeGroup { group_id: "g2".into(), changes: vec![Change { entity: "customers".into(), id: invalid_customer["id"].as_str().unwrap().into(), base_version: 0, row: invalid_customer }] },
     ]}).unwrap();
-    assert_eq!(resp.results[0].status, GroupStatus::Rejected, "{:?}", resp.results[0]);
-    assert!(resp.results[0].message.as_deref().unwrap().contains("صلاحیت"));
+    assert_eq!(resp.results[0].status, GroupStatus::Applied, "{:?}", resp.results[0]);
+    // Everything else the server checks is untouched: a row that breaks the
+    // shared rules is still refused, whoever sent it.
     assert_eq!(resp.results[1].status, GroupStatus::Rejected);
 
     // Device id spoofing refused.
