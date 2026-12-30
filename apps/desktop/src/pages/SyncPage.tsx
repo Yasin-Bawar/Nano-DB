@@ -108,15 +108,13 @@ function ResolveAll({ count, onDone }: { count: number; onDone: () => void }) {
       </p>
       <Button variant="primary" disabled={busy} onClick={() => setConfirm(true)}>ارسال دوباره همه به سرور</Button>
       <ConfirmDialog open={confirm} title="ارسال دوباره همه" confirmLabel="ارسال"
-        message={`هر ${formatNumber(count)} مورد دوباره به سرور فرستاده می‌شود. چیزی حذف نمی‌شود؛ اگر سرور موردی را دوباره رد کند، همان‌جا دوباره نشان داده می‌شود.`}
+        message={`هر ${formatNumber(count)} مورد یکجا و با هم به سرور فرستاده می‌شود، تا فاکتور و مراجعه‌های آن از هم جدا نیفتند. چیزی حذف نمی‌شود؛ اگر سرور موردی را دوباره رد کند، همان‌جا با دلیلش نشان داده می‌شود.`}
         onClose={() => setConfirm(false)}
         onConfirm={async () => {
           setBusy(true);
           try {
-            const out = await rpc<{ resolved: number; failed: number }>("sync.resolve_all", { resolution: "mine" });
-            toast.success(out.failed
-              ? `${formatNumber(out.resolved)} مورد ارسال شد، ${formatNumber(out.failed)} مورد ناموفق بود`
-              : `${formatNumber(out.resolved)} مورد دوباره ارسال شد`);
+            const out = await rpc<{ resolved: number }>("sync.resolve_all", { resolution: "mine" });
+            toast.success(`${formatNumber(out.resolved)} مورد یکجا دوباره ارسال شد`);
             setConfirm(false);
             onDone();
           } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }

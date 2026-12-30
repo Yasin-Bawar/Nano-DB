@@ -33,6 +33,19 @@ fn friendly_db_error(e: &tokio_postgres::Error) -> String {
     if let Some(db) = e.as_db_error() {
         let c = db.constraint().unwrap_or("");
         return match c {
+            "free_service_visits_invoice_id_fkey" => {
+                "این مراجعه به فاکتوری وصل است که در سرور نیست. اول آن فاکتور باید همگام شود.".into()
+            }
+            "ownership_transfers_invoice_id_fkey" => {
+                "این انتقال به فاکتوری وصل است که در سرور نیست. اول آن فاکتور باید همگام شود.".into()
+            }
+            "invoices_customer_id_fkey" | "invoices_current_owner_id_fkey" | "free_service_visits_customer_id_fkey"
+            | "ownership_transfers_from_customer_id_fkey" | "ownership_transfers_to_customer_id_fkey" => {
+                "مشتری این رکورد در سرور نیست. اول آن مشتری باید همگام شود.".into()
+            }
+            "invoices_seller_id_fkey" => {
+                "فروشنده این فاکتور در سرور نیست. اول آن کاربر باید همگام شود.".into()
+            }
             "invoices_chassis_uq" => "برای این شماره شاسی در سرور قبلاً فاکتور صادر شده است".into(),
             "users_username_uq" => "این نام کاربری در سرور قبلاً ثبت شده است".into(),
             "invoices_invoice_no_uq" => "شماره فاکتور تکراری است (کد دستگاه را بررسی کنید)".into(),

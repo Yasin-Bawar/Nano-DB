@@ -730,9 +730,48 @@ pub fn list_conflicts(conn: &Connection, include_resolved: bool) -> ApiResult<Ve
 /// * `server` – accept the server copy. Rows that never reached the server are
 ///              hidden locally (marked deleted and `discarded`); their full
 ///              content remains in the conflict record.
-pub fn resolve_conflict(conn: &Connection, ctx: &Ctx, conflict_id: &str, resolution: &str) -> ApiResult<()> {
+/// Where an entity's rows point, so a child is never sent without its parent.
+///
+/// The central database declares these as deferred foreign keys, which are
+/// checked once per group rather than per row -- so a parent and its children
+/// land together inside one group whatever order they are listed in, but a
+/// child sent in a group of its own is refused while its parent is still
+/// waiting in another.
+const PARENTS: &[(&str, &[(&str, &str)])] = &[
+    ("invoices", &[("customer_id", "customers"), ("current_owner_id", "customers"), ("seller_id", "users")]),
+    ("free_service_visits", &[("invoice_id", "invoices"), ("customer_id", "customers")]),
+    (
+        "ownership_transfers",
+        &[("invoice_id", "invoices"), ("from_customer_id", "customers"), ("to_customer_id", "customers")],
+    ),
+    ("repair_jobs", &[("customer_id", "customers")]),
+    ("repair_problems", &[("job_id", "repair_jobs")]),
+];
+
+fn parents_of(entity_name: &str) -> &'static [(&'static str, &'static str)] {
+    PARENTS.iter().find(|(e, _)| *e == entity_name).map(|(_, p)| *p).unwrap_or(&[])
+}
+
+/// Registry position, so rows go into a group parents first.
+fn registry_rank(entity_name: &str) -> usize {
+    nano_shared::entities::ENTITIES.iter().position(|d| d.name == entity_name).unwrap_or(usize::MAX)
+}
+
+/// Restore one conflict's rows and say which to send, without committing.
+///
+/// The caller owns the transaction and the group, so that answering many
+/// conflicts at once puts every row into one group: the server then applies
+/// them in a single step and a parent cannot be refused for arriving after its
+/// own child.
+fn resolve_into(
+    tx: &rusqlite::Transaction<'_>,
+    ctx: &Ctx,
+    conflict_id: &str,
+    resolution: &str,
+    queue: &mut Vec<(String, String)>,
+) -> ApiResult<()> {
     let row = db::query_one(
-        conn,
+        tx,
         "SELECT local_rows, server_rows, resolved_at FROM sync_conflicts WHERE id = ?1",
         &[conflict_id.to_string().into()],
         None,
@@ -747,8 +786,6 @@ pub fn resolve_conflict(conn: &Connection, ctx: &Ctx, conflict_id: &str, resolut
         server.iter().find(|s| s.entity == ent && s.row.get("id").and_then(Value::as_str) == Some(id))
     };
 
-    let tx = conn.unchecked_transaction()?;
-    let w = Writer::new(&tx, ctx);
     match resolution {
         "mine" => {
             for c in &local {
@@ -756,27 +793,24 @@ pub fn resolve_conflict(conn: &Connection, ctx: &Ctx, conflict_id: &str, resolut
                 let server_version = server_of(&c.entity, &c.id)
                     .and_then(|s| s.row.get("version").and_then(Value::as_i64))
                     .unwrap_or(c.base_version);
-                if db::get_row(&tx, &c.entity, &c.id)?.is_none() {
+                if db::get_row(tx, &c.entity, &c.id)?.is_none() {
                     // The row only exists in the conflict record: restore it.
                     if let Some(m) = c.row.as_object() {
-                        db::upsert_row(&tx, def, m, "pending", None)?;
+                        db::upsert_row(tx, def, m, "pending", None)?;
                     }
                 }
                 tx.execute(
                     &format!("UPDATE {} SET version = ?1, sync_state = 'pending' WHERE id = ?2", def.table()),
                     params![server_version, c.id],
                 )?;
-                tx.execute(
-                    "INSERT INTO sync_outbox(group_id, entity, entity_id, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![w.group_id, c.entity, c.id, now_ts()],
-                )?;
+                queue.push((c.entity.clone(), c.id.clone()));
             }
         }
         "server" => {
             for c in &local {
                 let Some(def) = entity(&c.entity) else { continue };
                 match server_of(&c.entity, &c.id).and_then(|s| sanitize_row(&c.entity, &s.row).map(|r| (r, s.server_seq))) {
-                    Some((srow, seq)) => db::upsert_row(&tx, def, &srow, "synced", Some(seq))?,
+                    Some((srow, seq)) => db::upsert_row(tx, def, &srow, "synced", Some(seq))?,
                     None => {
                         tx.execute(
                             &format!("UPDATE {} SET deleted = 1, sync_state = 'discarded' WHERE id = ?1", def.table()),
@@ -793,7 +827,81 @@ pub fn resolve_conflict(conn: &Connection, ctx: &Ctx, conflict_id: &str, resolut
         "UPDATE sync_conflicts SET resolved_at = ?2, resolution = ?3, resolved_by = ?4 WHERE id = ?1",
         params![conflict_id, now_ts(), resolution, ctx.username],
     )?;
+    Ok(())
+}
+
+/// Put the rows a resolution freed into one group, parents first.
+///
+/// A row whose parent is missing here too is carried along rather than left
+/// out: the central database decides, and its answer names the record, which
+/// is more use than this side guessing.
+fn queue_group(tx: &rusqlite::Transaction<'_>, group_id: &str, mut queue: Vec<(String, String)>) -> ApiResult<()> {
+    // Pull in parents that are themselves waiting, so the pair travels together.
+    let mut seen: HashSet<(String, String)> = queue.iter().cloned().collect();
+    let mut i = 0;
+    while i < queue.len() {
+        let (ent, id) = queue[i].clone();
+        i += 1;
+        let Some(row) = db::get_row(tx, &ent, &id)? else { continue };
+        for (col, parent) in parents_of(&ent) {
+            let Some(pid) = row.get(*col).and_then(Value::as_str) else { continue };
+            let key = (parent.to_string(), pid.to_string());
+            if seen.contains(&key) {
+                continue;
+            }
+            // Only a parent this computer has not had accepted yet: one the
+            // server already holds needs no second trip.
+            let pending = matches!(db::get_sync_state(tx, parent, pid)?.as_deref(), Some(st) if st != "synced");
+            if pending {
+                seen.insert(key.clone());
+                queue.push(key);
+            }
+        }
+    }
+    queue.sort_by_key(|(ent, _)| registry_rank(ent));
+    for (ent, id) in queue {
+        tx.execute(
+            "INSERT INTO sync_outbox(group_id, entity, entity_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![group_id, ent, id, now_ts()],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn resolve_conflict(conn: &Connection, ctx: &Ctx, conflict_id: &str, resolution: &str) -> ApiResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    let w = Writer::new(&tx, ctx);
+    let mut queue = Vec::new();
+    resolve_into(&tx, ctx, conflict_id, resolution, &mut queue)?;
+    queue_group(&tx, &w.group_id, queue)?;
     w.audit("sync.conflict_resolved", "sync_conflicts", conflict_id, json!({ "resolution": resolution }))?;
     tx.commit()?;
     Ok(())
+}
+
+/// Answer every waiting conflict at once, as one group.
+///
+/// All of it or none of it: a half-answered pile is worse than one that can be
+/// tried again, and the whole point of the single group is that the rows arrive
+/// together.
+pub fn resolve_all_conflicts(conn: &Connection, ctx: &Ctx, resolution: &str) -> ApiResult<usize> {
+    let ids = db::query_json(
+        conn,
+        "SELECT id FROM sync_conflicts WHERE resolved_at IS NULL ORDER BY created_at",
+        &[],
+        None,
+    )?;
+    let tx = conn.unchecked_transaction()?;
+    let w = Writer::new(&tx, ctx);
+    let mut queue = Vec::new();
+    let mut done = 0;
+    for row in &ids {
+        let Some(id) = row["id"].as_str() else { continue };
+        resolve_into(&tx, ctx, id, resolution, &mut queue)?;
+        done += 1;
+    }
+    queue_group(&tx, &w.group_id, queue)?;
+    w.audit("sync.conflicts_resolved_all", "sync_conflicts", &w.group_id, json!({ "resolution": resolution, "count": done }))?;
+    tx.commit()?;
+    Ok(done)
 }

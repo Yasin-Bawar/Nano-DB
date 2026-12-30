@@ -172,6 +172,14 @@ impl TestApp {
         )
     }
 
+    /// What is queued to go up, in the order it will be sent.
+    pub fn outbox_entities(&self) -> Vec<String> {
+        let conn = self.api.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT entity FROM sync_outbox ORDER BY seq").unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
     /// A one-pixel JPEG, enough to exercise the attachment path.
     pub fn image(&self, owner_entity: &str, owner_id: &str, kind: &str) -> Value {
         self.call(

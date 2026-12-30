@@ -558,23 +558,10 @@ pub fn resolve(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> 
 pub fn resolve_all(conn: &Connection, ctx: &Ctx, params: Value) -> ApiResult<Value> {
     ctx.require(Permission::SyncManage)?;
     let resolution = params.get("resolution").and_then(Value::as_str).unwrap_or("mine").to_string();
-    let ids = crate::db::query_json(
-        conn,
-        "SELECT id FROM sync_conflicts WHERE resolved_at IS NULL ORDER BY created_at",
-        &[],
-        None,
-    )?;
-    let mut done = 0;
-    let mut failed = 0;
-    for row in &ids {
-        let Some(id) = row["id"].as_str() else { continue };
-        // One that cannot be answered must not stop the rest: the shop asked for
-        // the pile to be cleared, and a single stubborn row is not a reason to
-        // leave the other thirty-one waiting.
-        match sync::resolve_conflict(conn, ctx, id, &resolution) {
-            Ok(()) => done += 1,
-            Err(_) => failed += 1,
-        }
-    }
-    Ok(json!({ "ok": true, "resolved": done, "failed": failed }))
+    // One group for the lot, rather than one each. Sending them separately was
+    // the whole trouble: the central database checks a group's references as
+    // the group lands, so a visit whose factor was still queued behind it was
+    // refused, went back to the pile, and the pile never emptied.
+    let done = sync::resolve_all_conflicts(conn, ctx, &resolution)?;
+    Ok(json!({ "ok": true, "resolved": done, "failed": 0 }))
 }

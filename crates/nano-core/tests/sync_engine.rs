@@ -283,3 +283,59 @@ fn connecting_without_an_address_uses_the_one_compiled_in() {
         app.call_as(&app.admin, "device.register", json!({ "server_url": "http://nano.example.com" })).unwrap_err();
     assert!(bad.message.contains("https"), "{}", bad.message);
 }
+
+/// A factor and its service visit, both refused, must go back as ONE group.
+///
+/// This is what kept a shop's pile from ever emptying: answered one at a time,
+/// each row went up in a group of its own, and the central database checks a
+/// group's references as that group lands. The visit was sent before its own
+/// factor, refused for pointing at a factor that was not there yet, and
+/// returned to the pile -- every single round.
+#[test]
+fn a_whole_pile_goes_back_as_one_group_parents_first() {
+    let app = TestApp::new();
+    register(&app);
+    let inv = app.invoice("CH-PILE-1", 120_000);
+    let invoice_id = inv["invoice"]["id"].as_str().expect("the new factor's id").to_string();
+    app.call(
+        "invoices.add_visit",
+        json!({ "invoice_id": invoice_id, "work_done": "آچارکشی اول", "is_free": true }),
+    );
+
+    // The server refuses everything, as it did while the old permission recheck
+    // was in place: the factor, its customer and its visit all land in the pile.
+    *app.server.push_status.lock().unwrap() = Some((GroupStatus::Rejected, "refused".into()));
+    app.call("sync.run", json!({}));
+    *app.server.push_status.lock().unwrap() = None;
+    let open = app.call("sync.conflicts", json!({}));
+    let waiting = open.as_array().unwrap().len();
+    assert!(waiting >= 2, "expected a pile, got {waiting}");
+
+    app.call("sync.resolve_all", json!({ "resolution": "mine" }));
+
+    // One group, whatever was in the pile.
+    let st = app.call("sync.status", json!({}));
+    assert_eq!(st["pending_groups"], json!(1), "the pile must travel as one group");
+
+    // And inside it, the factor before the visit that points at it.
+    let rank = |ent: &str| {
+        nano_shared::entities::ENTITIES.iter().position(|d| d.name == ent).unwrap()
+    };
+    let order: Vec<String> = app.outbox_entities();
+    let mut ranks = order.iter().map(|e| rank(e)).collect::<Vec<_>>();
+    let sorted = {
+        let mut s = ranks.clone();
+        s.sort_unstable();
+        s
+    };
+    assert_eq!(ranks, sorted, "rows must be queued parents first: {order:?}");
+    ranks.dedup();
+    assert!(order.iter().any(|e| e == "invoices"), "the factor itself must be queued: {order:?}");
+
+    // It now goes up and the pile is empty for good.
+    app.call("sync.run", json!({}));
+    assert_eq!(app.call("sync.conflicts", json!({})).as_array().unwrap().len(), 0);
+    assert_eq!(app.call("sync.status", json!({}))["pending_groups"], json!(0));
+    let got = app.call("invoices.get", json!({ "id": invoice_id }));
+    assert_eq!(got["invoice"]["sync_state"], json!("synced"));
+}
